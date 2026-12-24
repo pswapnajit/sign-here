@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Sign Here: English paperwork, done in ASL</title>
+  <meta name="description" content="A signing avatar asks each question in ASL. You sign the answer. It writes the English and signs it back, so you can check it before your name goes on it.">
+  <meta property="og:title" content="Sign Here: English paperwork, done in ASL">
+  <meta property="og:description" content="Before your name goes on English, see it in ASL.">
+  <meta property="og:image" content="/og.jpg">
+  <meta name="theme-color" content="#12324A">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="/fonts/PublicSans-400_800.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body data-view="home">
+  <a class="skip" href="#main">Skip to the page</a>
+
+  <header class="top">
+    <a class="brand" href="/" aria-label="Sign Here, home">
+      <span class="flag" aria-hidden="true">Sign here</span>
+    </a>
+    <p class="line" id="line" data-state="idle" role="status"><span class="dot" aria-hidden="true"></span><span id="line-text"></span></p>
+    <button class="quiet" id="open-log" type="button" aria-expanded="false" aria-controls="log">What the API returned</button>
+  </header>
+
+  <main id="main">
+    <!-- Home -->
+    <section class="view home" id="home" aria-labelledby="home-title">
+      <div class="home-words">
+        <h1 id="home-title">Before your name goes on English, see it in ASL.</h1>
+        <p class="lede">Sign Here asks each question in ASL. You sign the answer. It writes the English, signs it back to you, and waits for your yes.</p>
+        <div class="cards" id="cards"></div>
+        <button class="linkish" id="resume" type="button" hidden></button>
+      </div>
+
+      <figure class="intro">
+        <div class="stage-box">
+          <video id="intro" playsinline muted preload="metadata" aria-label="The signing avatar explains Sign Here in ASL"></video>
+          <button class="play" id="intro-play" type="button">Watch in ASL</button>
+        </div>
+        <figcaption id="intro-caption"></figcaption>
+        <p class="tag">Signing avatar: AI, by Sign-Speak</p>
+        <div class="demo" id="demo" hidden>
+          <p><b>No camera, or you do not sign?</b> Watch a sample signer fill in a letter. It takes about a minute.</p>
+          <button class="big" id="demo-go" type="button">Show me with a sample signer</button>
+          <p class="tag">Uses Sign-Speak's AI, under its <a href="https://www.sign-speak.com/legal/customer" target="_blank" rel="noopener">terms</a> and <a href="https://www.sign-speak.com/legal/privacy" target="_blank" rel="noopener">privacy policy</a>. No camera is used.</p>
+        </div>
+      </figure>
+
+      <div class="limits">
+        <h2>Good to know</h2>
+        <ul>
+          <li><b>It does not replace an interpreter.</b> The first letter helps you ask for one.</li>
+          <li><b>You decide.</b> Your words are not rewritten, and nothing is sent for you.</li>
+          <li><b>The signing is AI and can be wrong.</b> That is why you check every line.</li>
+          <li><b>Not for emergencies,</b> medical decisions, the police, courts or loans.</li>
+        </ul>
+        <p class="honest">Made by a hearing designer who does not sign. Deaf signers have not tested it yet. If you use ASL, please <a href="https://github.com/pswapnajit/sign-here/issues">tell me what to fix</a>.</p>
+      </div>
+    </section>
+
+    <!-- A few typed details -->
+    <section class="view setup" id="setup" aria-labelledby="setup-title" hidden>
+      <form id="setup-form" novalidate>
+        <button class="back" type="button" data-go="home">Back</button>
+        <h1 id="setup-title"></h1>
+        <p class="lede" id="setup-lede">Names are safer to type. You will sign the rest.</p>
+
+        <div id="own" hidden>
+          <label class="field"><span>Paste your questions, one on each line</span>
+            <textarea id="own-text" rows="6" maxlength="1500" placeholder="Reason for absence&#10;When will your child return?&#10;Who can pick up your child?"></textarea></label>
+          <p class="note" id="own-note" role="status"></p>
+        </div>
+        <div id="typed"></div>
+
+        <fieldset class="consent">
+          <legend>Your video</legend>
+          <p>Your camera video goes to <b>Sign-Speak</b>, the company whose AI reads ASL. Their terms let them keep it and use it to improve their AI. <b>Sign Here does not save your video.</b> Clips stay in this browser tab until you close it.</p>
+          <p>Check that nobody else is in view.</p>
+          <label class="check"><input type="checkbox" id="agree"> <span>I agree to Sign-Speak's <a href="https://www.sign-speak.com/legal/customer" target="_blank" rel="noopener">terms</a> and <a href="https://www.sign-speak.com/legal/privacy" target="_blank" rel="noopener">privacy policy</a>.</span></label>
+          <label class="check"><input type="checkbox" id="teach"> <span>When I fix a word, also send the fix to Sign-Speak, to help it read the next signer. (Optional)</span></label>
+        </fieldset>
+
+        <p class="error" id="setup-error" role="alert"></p>
+        <div class="row">
+          <button class="big go" type="submit" value="camera">Start with my camera</button>
+          <button class="big" type="submit" value="sample" id="use-sample">Try it with a sample signer</button>
+          <button class="linkish" type="submit" value="type">I want to type instead</button>
+        </div>
+        <p class="note" id="sample-note">The sample signer is an AI avatar. Its signing goes through the same live reading as yours.</p>
+      </form>
+    </section>
+
+    <!-- The conversation and the letter -->
+    <section class="view work" id="work" aria-label="Your letter" hidden>
+      <div class="stage" id="stage" data-look="avatar" data-phase="ask">
+        <div class="stage-box">
+          <div class="pane avatar" id="pane-avatar">
+            <video id="ask-clip" playsinline muted></video>
+            <video id="live-avatar" playsinline muted autoplay hidden></video>
+            <span class="who">Signing avatar (AI)</span>
+          </div>
+          <div class="pane me" id="pane-me">
+            <video id="me" playsinline muted autoplay></video>
+            <svg class="frame-guide" viewBox="0 0 400 300" aria-hidden="true"><path d="M200 34c28 0 46 22 46 52s-18 56-46 56-46-26-46-56 18-52 46-52Z"/><path d="M60 300c0-74 48-128 108-136 10 10 20 14 32 14s22-4 32-14c60 8 108 62 108 136"/></svg>
+            <span class="who" id="me-who">You</span>
+          </div>
+        </div>
+
+        <p class="cue" id="cue" role="status" aria-live="polite"></p>
+        <p class="caption" id="caption"></p>
+        <div class="chips" id="chips"></div>
+        <div class="second" id="second" hidden></div>
+        <div class="fixer" id="fixer" hidden>
+          <label class="field"><span id="fixer-label">Type or fix the words</span><textarea id="fixer-text" rows="3" maxlength="600"></textarea></label>
+        </div>
+        <div class="actions" id="actions"></div>
+        <p class="keys" id="keys"></p>
+      </div>
+
+      <article class="paper" id="paper" aria-label="The letter so far"></article>
+    </section>
+
+    <!-- Finished -->
+    <section class="view done" id="done" aria-labelledby="done-title" hidden>
+      <div class="done-head">
+        <h1 id="done-title">Your letter is ready.</h1>
+        <p class="lede">You checked every line. Now it can go.</p>
+      </div>
+      <div class="copies">
+        <article class="paper theirs" id="theirs" aria-label="The copy you send"></article>
+        <div class="send">
+          <div class="replies" id="replies" hidden></div>
+          <div class="done-stage" id="done-stage" hidden>
+            <div class="stage-box"><video id="done-avatar" playsinline muted autoplay></video></div>
+            <p class="caption" id="done-caption"></p>
+          </div>
+          <div class="row col">
+            <button class="big go" id="copy" type="button">Copy the letter</button>
+            <a class="big" id="mail" href="#">Open in my email</a>
+            <button class="big" id="print" type="button">Print</button>
+          </div>
+          <label class="check" id="reply-row"><input type="checkbox" id="want-reply"> <span><b>Add a reply link.</b> They answer in writing on a short form, and you see the answer here in ASL. The link works for 30 days.</span></label>
+          <label class="check" id="rights-row"><input type="checkbox" id="want-rights"> <span><b>Mention my rights (US).</b> Adds two sentences about the ADA, with a link to ada.gov.</span></label>
+          <div class="mine" id="mine"></div>
+          <button class="linkish" id="again" type="button">Start another letter</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <aside class="log" id="log" hidden aria-label="What the API returned">
+    <div class="log-head"><h2>What the API returned</h2><button class="quiet" id="close-log" type="button">Close</button></div>
+    <p class="note">Raw events from this session, newest first. Nothing here is staged.</p>
+    <ol id="log-list"></ol>
+  </aside>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

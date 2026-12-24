@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { LETTERS, compose, plainText, openQuestions, questionsFrom, customLetter, notHere, tidy, RIGHTS_LINE } from '../public/lib/letters.js';
+import { LETTERS, compose, plainText, openQuestions, questionsFrom, customLetter, notHere, tidy, RIGHTS_LINE, madeWith } from '../public/lib/letters.js';
 
 const interpreter = LETTERS.find((l) => l.id === 'interpreter');
 const typed = { name: 'Maya Ortiz', to: 'Lakeside Community College', identity: 'Deaf' };
@@ -64,4 +64,12 @@ test('topics that need a person are refused', () => {
 
 test('question ids are unique inside each letter', () => {
   for (const l of LETTERS) assert.equal(new Set(l.questions.map((q) => q.id)).size, l.questions.length);
+});
+
+test('the last line only claims what happened', () => {
+  const signed = { how: 'signed', seen: true };
+  assert.match(madeWith([signed, signed]) ?? '', /I signed my answers in ASL and checked them/);
+  assert.match(madeWith([signed, { how: 'typed', seen: true }]) ?? '', /^I checked my answers in ASL/);
+  assert.equal(madeWith([signed, { how: 'signed', seen: false }]), null);
+  assert.equal(madeWith([]), null);
 });

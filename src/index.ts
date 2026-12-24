@@ -27,9 +27,9 @@ export const SESSION = {
   },
   slg: {
     avatar: 'v2-subject-2',
-    size: '720p',
     background: 'solid',
     background_color: '#12324A',
+    fps: 25, // smoother hands than the default 20
     quality: 'fast',
     // The avatar must sign the whole sentence. By default it may shorten long
     // text to keep up with speech, which would hide words from the signer.

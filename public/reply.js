@@ -1,0 +1,39 @@
+const $ = (/** @type {string} */ id) => /** @type {any} */ (document.getElementById(id));
+const id = location.pathname.split('/').pop();
+const WORDS = {
+  'SH-1': { title: (/** @type {string} */ n) => `${n} asked you for an ASL interpreter.`, options: { booked: 'The interpreter is booked', working: 'We are working on it', question: 'We have a question' } },
+  'SH-2': { title: (/** @type {string} */ n) => `${n} asked you for a repair.`, options: { booked: 'The repair is booked', working: 'We are working on it', question: 'We have a question' } },
+  'SH-0': { title: (/** @type {string} */ n) => `${n} sent you some answers.`, options: { booked: 'We have your answers', working: 'We are working on it', question: 'We have a question' } },
+};
+
+const res = await fetch(`/api/letters/${id}`);
+const letter = await res.json();
+if (!res.ok) {
+  $('title').textContent = 'This letter is no longer here.';
+  $('lede').textContent = 'Reply links work for 30 days. Please write to the person who sent it.';
+} else {
+  const words = /** @type {any} */ (WORDS)[letter.form] ?? WORDS['SH-0'];
+  $('title').textContent = words.title(letter.from || 'Someone');
+  $('lede').textContent = 'They use American Sign Language. Please answer in writing.';
+  $('form-no').textContent = `Reply to form ${letter.form}`;
+  for (const [value, label] of Object.entries(words.options)) {
+    const l = document.createElement('label');
+    const input = Object.assign(document.createElement('input'), { type: 'radio', name: 'booked', value });
+    l.append(input, Object.assign(document.createElement('span'), { textContent: label }));
+    $('choices').append(l);
+  }
+  $('form').hidden = false;
+}
+
+$('form').addEventListener('submit', async (/** @type {SubmitEvent} */ e) => {
+  e.preventDefault();
+  const data = Object.fromEntries(new FormData($('form')));
+  const sent = await fetch(`/api/letters/${id}/replies`, { method: 'POST', body: JSON.stringify(data) }).catch(() => null);
+  if (!sent?.ok) {
+    $('error').textContent = (await sent?.json().catch(() => null))?.error?.message ?? 'That did not send. Please try again.';
+    return;
+  }
+  $('form').hidden = true;
+  $('title').textContent = 'Sent. Thank you.';
+  $('lede').textContent = `${letter.from || 'They'} can now read your reply and see it in ASL.`;
+});

@@ -4,9 +4,14 @@
 
 const API = 'https://api.sign-speak.com';
 const CONNECT_MS = 15_000;
+/** The slowest model needs about 3 seconds after the last sign. */
+const FINAL_MS = 12_000;
+const letters = (/** @type {string} */ s) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+/** @typedef {{ want: string, got: number, items: Map<string, string>, timer: number, over: (ok: boolean) => void }} Render */
 
 /**
- * Events: status, avatar, activity, interim, final, signback, usage, log
+ * Events: status, avatar, activity, interim, final, problem, usage, log
  * status detail: { state: 'connecting' | 'waiting' | 'live' | 'closed', place?: number | null, reason?: string }
  */
 export class SignCall extends EventTarget {
@@ -16,9 +21,9 @@ export class SignCall extends EventTarget {
   /** @type {URL | null} */ #url = null;
   #secret = '';
   #closed = false;
-  #reading = false;
-  /** @type {Map<string, string>} avatar item id -> what we asked it to sign */ #signing = new Map();
-  /** @type {string[]} */ #queue = [];
+  /** @type {{ tag: string, stopped: boolean, timer?: number } | null} */ #read = null;
+  /** @type {{ tag: string, since: number, stop?: boolean } | null} */ #next = null;
+  /** @type {Render | null} */ #render = null;
   state = 'idle';
   id = '';
 
@@ -146,21 +151,33 @@ export class SignCall extends EventTarget {
         break;
       case 'slr.transcript.delta': this.#emit('interim', { text: event.text ?? '' }); break;
       case 'slr.transcript.done':
-        this.#reading = false;
-        this.#emit('final', {
+        this.#finish({
           text: event.text ?? '', model: event.model, confidence: event.confidence ?? null,
           segments: event.segments ?? [], item: event.item_id,
         });
         break;
-      case 'slg.render.started':
-        this.#signing.set(event.item_id, event.text ?? '');
-        this.#emit('signback', { phase: 'start', text: event.text ?? '' });
+      case 'slg.render.started': {
+        const r = this.#render;
+        // A sentence from a canceled text can still start late. It is not ours.
+        if (!r || !r.want.includes(letters(event.text ?? ''))) break;
+        clearTimeout(r.timer);
+        r.items.set(event.item_id, event.text ?? '');
+        r.timer = window.setTimeout(() => r.over(false), 8_000 + (event.text ?? '').length * 250);
         break;
-      case 'slg.render.done':
-        this.#signing.delete(event.item_id);
-        this.#queue.shift();
-        if (!this.#signing.size) this.#emit('signback', { phase: 'done', status: event.status ?? 'completed' });
+      }
+      case 'slg.render.done': {
+        const r = this.#render;
+        if (!r?.items.has(event.item_id)) break;
+        r.got += letters(r.items.get(event.item_id) ?? '').length;
+        r.items.delete(event.item_id);
+        if (event.status === 'canceled') r.over(false);
+        else if (!r.items.size) {
+          // Long text is signed one sentence at a time, so "done" can mean "more to come".
+          if (r.got >= r.want.length * 0.95) r.over(true);
+          else { clearTimeout(r.timer); r.timer = window.setTimeout(() => r.over(true), 4_000); }
+        }
         break;
+      }
       case 'usage.update': this.#emit('usage', event.usage); break;
       case 'error':
         if (event.fatal) this.close(event.error?.code ?? 'error');
@@ -175,35 +192,72 @@ export class SignCall extends EventTarget {
     await this.#sender?.replaceTrack(track);
   }
 
-  /** Starts reading. The preroll keeps the first sign when we react to movement. */
-  read(preroll = 0) {
-    if (this.#reading || this.state !== 'live') return false;
-    this.#reading = this.#send({ type: 'slr.start', ...(preroll ? { preroll_frames: preroll } : {}) });
-    return this.#reading;
+  /**
+   * Starts reading. The tag comes back with the result, so a late result can
+   * never be taken for the answer to another question.
+   * The preroll keeps the first sign when we react to movement.
+   */
+  read(/** @type {string} */ tag, preroll = 0) {
+    if (this.state !== 'live') return false;
+    if (this.#read) {
+      // The last result is still on its way. Start as soon as it lands.
+      if (this.#read.stopped) this.#next = { tag, since: performance.now() };
+      return this.#read.stopped;
+    }
+    this.#read = { tag, stopped: false };
+    return this.#send({ type: 'slr.start', ...(preroll ? { preroll_frames: preroll } : {}) });
   }
 
   /** Stops reading. The final text arrives as a `final` event. */
   stop() {
-    return this.#reading && this.#send({ type: 'slr.stop' });
+    if (this.#next) { this.#next.stop = true; return true; }
+    if (!this.#read || this.#read.stopped) return false;
+    this.#read.stopped = true;
+    this.#read.timer = window.setTimeout(() => this.#finish({ text: '', model: '', confidence: null, segments: [], item: '' }), FINAL_MS);
+    return this.#send({ type: 'slr.stop' });
   }
 
-  get reading() { return this.#reading; }
+  #finish(/** @type {Record<string, unknown>} */ result) {
+    const { tag = '', timer = 0 } = this.#read ?? {};
+    clearTimeout(timer);
+    this.#read = null;
+    this.#emit('final', { ...result, tag });
+    const next = this.#next;
+    this.#next = null;
+    if (!next) return;
+    const missed = Math.round(((performance.now() - next.since) / 1000) * 30);
+    this.read(next.tag, Math.min(60, missed));
+    if (next.stop) this.stop();
+  }
 
-  /** Asks the avatar to sign. Returns false when the call is not live. */
+  get reading() { return Boolean(this.#next ?? (this.#read && !this.#read.stopped)); }
+
+  /** Asks the avatar to sign. Resolves true once the whole text was signed. */
   sign(/** @type {string} */ text) {
-    this.#queue.push(text);
-    return this.#send({ type: 'slg.render', text: text.slice(0, 10_000) });
+    this.#render?.over(false);
+    return /** @type {Promise<boolean>} */ (new Promise((resolve) => {
+      if (this.state !== 'live') return resolve(false);
+      /** @type {Render} */
+      const r = {
+        want: letters(text), got: 0, items: new Map(), timer: window.setTimeout(() => r.over(false), 12_000),
+        over: (ok) => { clearTimeout(r.timer); if (this.#render === r) this.#render = null; resolve(ok); },
+      };
+      this.#render = r;
+      if (!this.#send({ type: 'slg.render', text: text.slice(0, 10_000) })) r.over(false);
+    }));
   }
 
   hush() {
-    this.#signing.clear();
-    this.#queue = [];
-    return this.#send({ type: 'slg.cancel' });
+    if (!this.#render) return;
+    this.#render.over(false);
+    this.#send({ type: 'slg.cancel' });
   }
 
   close(reason = 'hung_up') {
     if (this.#closed) return;
     this.#closed = true;
+    this.#render?.over(false);
+    clearTimeout(this.#read?.timer);
     if (this.#url) {
       fetch(this.#url, { method: 'DELETE', keepalive: true, headers: { Authorization: `Bearer ${this.#secret}` } }).catch(() => {});
     }

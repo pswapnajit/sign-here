@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Reply to a letter: Sign Here</title>
+  <meta name="robots" content="noindex">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="top"><a class="brand" href="/" aria-label="Sign Here, home"><span class="flag" aria-hidden="true">Sign here</span></a></header>
+  <main class="office">
+    <div>
+      <h1 id="title">Loading the letter</h1>
+      <p class="lede" id="lede"></p>
+    </div>
+    <form class="paper" id="form" hidden>
+      <div class="form-head"><span id="form-no"></span><span>Your turn to fill in a form</span></div>
+      <fieldset class="pick"><legend>What is your answer?</legend><div id="choices"></div></fieldset>
+      <label class="field"><span>Details, in plain English</span><textarea name="text" rows="5" maxlength="600" placeholder="Who, what day, what time, where"></textarea></label>
+      <label class="field"><span>Your name or office</span><input name="by" maxlength="80" autocomplete="organization"></label>
+      <p class="error" id="error" role="alert"></p>
+      <button class="big go" type="submit">Send my reply</button>
+      <p class="note">They will see your reply in English and in ASL. Short sentences work best.</p>
+    </form>
+  </main>
+  <script type="module" src="/reply.js"></script>
+</body>
+</html>

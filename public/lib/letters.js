@@ -66,7 +66,18 @@ export const LETTERS = [
 export const RIGHTS_LINE =
   'In the United States, the Americans with Disabilities Act (ADA) requires state and local governments, and businesses and nonprofits that serve the public, to communicate effectively with people who have communication disabilities. They cannot require me to bring my own interpreter. Details: https://www.ada.gov/resources/effective-communication/';
 
-export const MADE_WITH = 'I signed my answers in ASL and checked this letter in ASL before sending it.';
+/**
+ * Says how the letter was made, and only what is true: an answer counts as
+ * signed if its words came from signing, and as checked if the avatar signed
+ * the final words all the way through before the yes.
+ * @param {{ how?: string, seen?: boolean }[]} answers
+ */
+export function madeWith(answers) {
+  if (!answers.length || !answers.every((a) => a.seen)) return null;
+  return answers.every((a) => a.how === 'signed')
+    ? 'I signed my answers in ASL and checked them in ASL before sending this letter.'
+    : 'I checked my answers in ASL before sending this letter.';
+}
 
 /** Topics Sign-Speak does not allow, or that need a person instead of an app. */
 const NOT_HERE = [
@@ -142,7 +153,8 @@ export function compose(letter, typed, answers, extra = {}) {
   if (extra.rights && letter.rights) lines.push({ kind: 'fixed', text: RIGHTS_LINE });
   if (extra.replyUrl) lines.push({ kind: 'fixed', text: `You can reply here in one minute: ${extra.replyUrl}` });
   lines.push({ kind: 'fixed', text: `Thank you,\n${(typed.name ?? '').trim() || '____'}` });
-  lines.push({ kind: 'fixed', text: MADE_WITH });
+  const how = madeWith(letter.questions.map((q) => answers[q.id]).filter((a) => a?.locked && a.text.trim()));
+  if (how) lines.push({ kind: 'fixed', text: how });
   return lines;
 }
 

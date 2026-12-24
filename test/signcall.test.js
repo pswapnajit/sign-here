@@ -1,0 +1,163 @@
+// Plays Sign-Speak's side of a call, event by event, as the docs describe it.
+import test, { mock } from 'node:test';
+import assert from 'node:assert/strict';
+
+globalThis.window = globalThis;
+globalThis.MediaStream = class { constructor(t) { this.t = t; } };
+let peer;
+class FakeChannel extends EventTarget {
+  readyState = 'open'; sent = [];
+  send(s) { this.sent.push(JSON.parse(s)); }
+  server(event) { this.dispatchEvent(Object.assign(new Event('message'), { data: JSON.stringify(event) })); }
+}
+globalThis.RTCPeerConnection = class extends EventTarget {
+  constructor(c) { super(); this.config = c; this.order = []; peer = this; this.connectionState = 'new'; }
+  createDataChannel(name) { this.channelName = name; return (this.channel = new FakeChannel()); }
+  addTransceiver(what) {
+    const kind = typeof what === 'string' ? what : 'video';
+    this.order.push(kind);
+    const t = { mid: String(this.order.length - 1), receiver: { track: { kind } }, sender: { replaceTrack: async (x) => { this.replaced = x; } } };
+    (this.all ??= []).push(t);
+    return t;
+  }
+  getTransceivers() { return this.all; }
+  async createOffer() { return { type: 'offer', sdp: 'offer-sdp' }; }
+  async setLocalDescription(d) { this.localDescription = d; }
+  async setRemoteDescription(d) { this.remote = d; }
+  close() { this.closed = true; }
+};
+const { SignCall } = await import('../public/lib/signcall.js');
+const tick = () => new Promise((r) => setImmediate(r));
+
+function dial(answer = () => new Response('answer-sdp', { status: 201, headers: { Location: '/v1/realtime/calls/call_1' } })) {
+  const http = [];
+  globalThis.fetch = async (url, init) => { http.push({ url: String(url), ...init }); return init.method === 'POST' ? answer() : new Response(null, { status: 204 }); };
+  const call = new SignCall(async () => ({ client_secret: { value: 's8k_cs_test' }, ice_servers: [{ urls: 'turn:x' }] }));
+  const seen = [];
+  for (const n of ['status', 'final', 'interim', 'activity']) call.addEventListener(n, (e) => seen.push([n, e.detail]));
+  return { call, http, seen, opening: call.open({ kind: 'video' }) };
+}
+async function live() {
+  const d = dial();
+  await tick(); await tick(); await tick();
+  peer.channel.server({ type: 'session.created', session: { id: 'call_1' } });
+  peer.channel.server({ type: 'session.admitted', session: { id: 'call_1' } });
+  await d.opening;
+  return { ...d, ch: peer.channel, types: () => peer.channel.sent.map((e) => e.type) };
+}
+
+test('connects the way the docs ask: audio first, then video, then the SDP', async () => {
+  const { call, http } = await live();
+  assert.deepEqual(peer.order, ['audio', 'video']);
+  assert.equal(peer.channelName, 'sign-speak-events');
+  assert.equal(http[0].url, 'https://api.sign-speak.com/v1/realtime/calls');
+  assert.equal(http[0].headers.Authorization, 'Bearer s8k_cs_test');
+  assert.equal(http[0].headers['Content-Type'], 'application/sdp');
+  assert.equal(peer.remote.sdp, 'answer-sdp');
+  assert.equal(call.state, 'live');
+  assert.equal(call.id, 'call_1');
+});
+
+test('candidates are trickled under their media section, once the call has an address', async () => {
+  const { http } = await live();
+  peer.dispatchEvent(Object.assign(new Event('icecandidate'), { candidate: { candidate: 'candidate:1 1 udp 1 1.2.3.4 5 typ host', sdpMid: '1' } }));
+  peer.dispatchEvent(Object.assign(new Event('icecandidate'), { candidate: null }));
+  const patches = http.filter((h) => h.method === 'PATCH');
+  assert.equal(patches[0].url, 'https://api.sign-speak.com/v1/realtime/calls/call_1');
+  assert.equal(patches[0].headers['Content-Type'], 'application/trickle-ice-sdpfrag');
+  assert.match(patches[0].body, /^m=video .*\r\na=mid:1\r\na=candidate:1 /);
+  assert.equal(patches[1].body, 'a=end-of-candidates\r\n');
+});
+
+test('a queue is shown, not treated as a failure', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const d = dial();
+  await tick(); await tick(); await tick();
+  peer.channel.server({ type: 'session.waiting', queue_position: 3 });
+  mock.timers.tick(60_000);
+  assert.deepEqual(d.seen.at(-1), ['status', { state: 'waiting', place: 3 }]);
+  peer.channel.server({ type: 'session.admitted', session: { id: 'c' } });
+  await d.opening;
+  assert.equal(d.call.state, 'live');
+  mock.timers.reset();
+});
+
+test('a refused call says why and is closed', async () => {
+  const { call, opening } = dial(() => Response.json({ error: { code: 'too_many_waiting', message: 'Too many sessions are waiting.' } }, { status: 429 }));
+  await assert.rejects(opening, /Too many sessions/);
+  assert.equal(call.state, 'closed');
+});
+
+test('a late result keeps the tag of its own question', async () => {
+  const { call, ch, seen, types } = await live();
+  assert.ok(call.read('answer:1'));
+  assert.ok(call.stop());
+  assert.ok(call.read('answer:2')); // signed before the first result arrived
+  assert.deepEqual(types(), ['slr.start', 'slr.stop']);
+  ch.server({ type: 'slr.transcript.done', item_id: 'a', text: 'First answer.', segments: [{ id: 'seg_1' }] });
+  assert.deepEqual(types(), ['slr.start', 'slr.stop', 'slr.start']);
+  ch.server({ type: 'slr.transcript.done', item_id: 'b', text: 'Second answer.' });
+  assert.deepEqual(seen.filter(([n]) => n === 'final').map(([, f]) => [f.tag, f.text]), [['answer:1', 'First answer.'], ['answer:2', 'Second answer.']]);
+});
+
+test('no result at all becomes an empty result, not an endless wait', async () => {
+  const { call, seen } = await live();
+  mock.timers.enable({ apis: ['setTimeout'] });
+  call.read('answer:1');
+  call.stop();
+  mock.timers.tick(12_001);
+  assert.deepEqual(seen.at(-1), ['final', { text: '', model: '', confidence: null, segments: [], item: '', tag: 'answer:1' }]);
+  assert.ok(call.read('answer:2'));
+  mock.timers.reset();
+});
+
+test('sign-back is done only after the last sentence', async () => {
+  const { call, ch } = await live();
+  let done;
+  call.sign('My class is on Tuesday. It starts at 2 pm.').then((ok) => { done = ok; });
+  ch.server({ type: 'slg.render.started', item_id: 'i1', text: 'My class is on Tuesday.' });
+  ch.server({ type: 'slg.render.done', item_id: 'i1', status: 'completed' });
+  await tick();
+  assert.equal(done, undefined);
+  ch.server({ type: 'slg.render.started', item_id: 'i2', text: 'It starts at 2 pm.' });
+  ch.server({ type: 'slg.render.done', item_id: 'i2', status: 'completed' });
+  await tick();
+  assert.equal(done, true);
+});
+
+test('a canceled sign-back never counts as seen, and old sentences are ignored', async () => {
+  const { call, ch, types } = await live();
+  const first = call.sign('The old sentence.');
+  ch.server({ type: 'slg.render.started', item_id: 'old', text: 'The old sentence.' });
+  call.hush();
+  assert.equal(await first, false);
+  assert.equal(types().at(-1), 'slg.cancel');
+  let done;
+  call.sign('A new one.').then((ok) => { done = ok; });
+  ch.server({ type: 'slg.render.done', item_id: 'old', status: 'canceled' });
+  await tick();
+  assert.equal(done, undefined);
+  ch.server({ type: 'slg.render.started', item_id: 'new', text: 'A new one.' });
+  ch.server({ type: 'slg.render.done', item_id: 'new', status: 'completed' });
+  await tick();
+  assert.equal(done, true);
+});
+
+test('hanging up deletes the call and releases anything waiting', async () => {
+  const { call, http, seen } = await live();
+  const signing = call.sign('Hello there.');
+  call.close();
+  call.close();
+  assert.equal(await signing, false);
+  assert.equal(http.filter((h) => h.method === 'DELETE').length, 1);
+  assert.deepEqual(seen.at(-1), ['status', { state: 'closed', reason: 'hung_up' }]);
+  assert.ok(peer.closed);
+});
+
+test('a fatal error closes the call, a small one does not', async () => {
+  const { call, ch } = await live();
+  ch.server({ type: 'error', fatal: false, error: { code: 'invalid_event' } });
+  assert.equal(call.state, 'live');
+  ch.server({ type: 'error', fatal: true, error: { code: 'insufficient_credits' } });
+  assert.equal(call.state, 'closed');
+});
