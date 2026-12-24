@@ -1,0 +1,39 @@
+// Small helpers for the tools: the key, requests with retries, and job polling.
+import { existsSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
+
+export const root = fileURLToPath(new URL('..', import.meta.url));
+const envFile = join(root, '.env');
+const key = process.env.SIGN_SPEAK_API_KEY ?? (existsSync(envFile) ? readFileSync(envFile, 'utf8').match(/^SIGN_SPEAK_API_KEY=(.+)$/m)?.[1]?.trim() : '');
+if (!key) { console.error('No SIGN_SPEAK_API_KEY in .env yet.'); process.exit(1); }
+
+export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+export async function speak(path, body, method = body ? 'POST' : 'GET') {
+  for (let attempt = 1; ; attempt++) {
+    const res = await fetch(`https://api.sign-speak.com/v1${path}`, {
+      method, headers: { authorization: `Bearer ${key}`, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body && JSON.stringify(body),
+    });
+    if (res.ok) return res.status === 204 ? null : res.json();
+    const problem = await res.json().catch(() => ({}));
+    if ((res.status === 429 || res.status >= 500) && attempt < 5) { await sleep(1500 * 2 ** attempt); continue; }
+    throw new Error(`${method} ${path}: ${res.status} ${problem.error?.code ?? ''} ${problem.error?.message ?? ''}`);
+  }
+}
+
+/** Creates a job and waits for it. */
+export async function job(path, body, everyMs = 1500) {
+  const started = performance.now();
+  let j = await speak(path, body);
+  while (!['completed', 'failed', 'canceled'].includes(j.status)) { await sleep(everyMs); j = await speak(`${path}/${j.id}`); }
+  if (j.status !== 'completed') throw new Error(`${path} ${j.status}: ${j.error?.message ?? ''}`);
+  return { ...j, ms: Math.round(performance.now() - started) };
+}
+
+/** Runs tasks a few at a time. */
+export async function pool(items, size, fn) {
+  const out = []; let i = 0;
+  await Promise.all(Array.from({ length: size }, async () => { while (i < items.length) { const n = i++; out[n] = await fn(items[n], n); } }));
+  return out;
+}

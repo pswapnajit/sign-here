@@ -79,7 +79,7 @@ function content(text) {
     .map((w) => w.replace(/(?:ing|ed|es|s)$/, '')));
 }
 
-const factKey = (/** @type {{ kind: string, text: string }} */ f) => f.text.toLowerCase()
+export const factKey = (/** @type {{ kind: string, text: string }} */ f) => f.text.toLowerCase()
   .replace(/\b([a-z]+)\b/g, (w) => (w in NUMBER_WORDS ? String(NUMBER_WORDS[/** @type {keyof typeof NUMBER_WORDS} */ (w)]) : w))
   .replace(/(\d+)(?:st|nd|rd|th)\b/g, '$1').replace(/[.,\s]/g, '').replace(/^(?:next|this)/, '');
 

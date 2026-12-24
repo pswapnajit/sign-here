@@ -4,6 +4,8 @@ const SAID = ['I have a biology class at the college', 'It is every Tuesday at 2
 let n = 0;
 export class MockCall extends EventTarget {
   state = 'idle'; reading = false; #replying = false;
+  constructor() { super(); globalThis.mockCall = this; }
+  move(signing) { this.#emit('activity', { signing }); }
   #emit(name, detail) { this.dispatchEvent(new CustomEvent(name, { detail })); }
   #log(type, more) { this.#emit('log', { way: 'got', event: { type, ...more } }); }
   async open() {
@@ -23,7 +25,7 @@ export class MockCall extends EventTarget {
     if (!this.reading) return false;
     clearInterval(this.timer); this.reading = false;
     const { tag } = this;
-    const text = this.#replying ? 'Yes.' : SAID[n++ % SAID.length];
+    const text = this.#replying ? (globalThis.mockReply ?? 'Yes.') : SAID[n++ % SAID.length];
     setTimeout(() => { this.#log('slr.transcript.done', { text, model: 'mock', confidence: 0.71 }); this.#emit('final', { text, tag, segments: [{ id: 'seg_mock1234' }] }); }, 700);
     return true;
   }

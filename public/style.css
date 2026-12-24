@@ -39,7 +39,7 @@ button, .big { font: inherit; color: inherit; cursor: pointer; }
 /* top bar */
 .top { display: flex; align-items: center; gap: 16px; padding: 14px max(20px, env(safe-area-inset-left, 0px)); max-width: 1440px; margin: 0 auto; }
 .brand { text-decoration: none; }
-.flag { display: inline-flex; align-items: center; height: 38px; padding: 0 30px 0 22px; background: linear-gradient(90deg, var(--flag-edge) 0 9px, var(--flag) 9px); clip-path: polygon(0 0, calc(100% - 18px) 0, 100% 50%, calc(100% - 18px) 100%, 0 100%); font-weight: 800; font-size: 17px; letter-spacing: 0.01em; text-transform: uppercase; }
+.flag { flex: none; white-space: nowrap; display: inline-flex; align-items: center; height: 38px; padding: 0 30px 0 22px; background: linear-gradient(90deg, var(--flag-edge) 0 9px, var(--flag) 9px); clip-path: polygon(0 0, calc(100% - 18px) 0, 100% 50%, calc(100% - 18px) 100%, 0 100%); font-weight: 800; font-size: 17px; letter-spacing: 0.01em; text-transform: uppercase; }
 .line { margin-left: auto; display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600; min-height: 32px; }
 .line[data-state="idle"] { visibility: hidden; }
 .dot { width: 11px; height: 11px; border-radius: 50%; background: var(--pencil); }
@@ -49,6 +49,7 @@ button, .big { font: inherit; color: inherit; cursor: pointer; }
 @keyframes pulse { 50% { opacity: 0.3; } }
 .quiet { background: none; border: 1.5px solid var(--ink-2); border-radius: 6px; padding: 6px 12px; font-size: 15px; font-weight: 600; }
 .quiet:hover { background: var(--desk-deep); }
+.quiet .short { display: none; }
 .linkish { background: none; border: 0; padding: 10px 4px; font-weight: 600; text-decoration: underline; text-underline-offset: 4px; }
 
 .view { max-width: 1440px; margin: 0 auto; padding: 8px max(20px, env(safe-area-inset-left, 0px)) 56px; }
@@ -213,6 +214,8 @@ kbd { font: 700 14px var(--type); border: 1.5px solid var(--ink-2); border-radiu
 }
 @media (max-width: 560px) {
   .top .quiet { padding: 6px 9px; font-size: 14px; }
+  .quiet .long { display: none; }
+  .quiet .short { display: inline; }
   .top { gap: 10px; }
   .card .flag { display: none; }
   .actions .big { flex-basis: 100%; }
