@@ -1,0 +1,157 @@
+// The paperwork. Every letter is a fixed template with blanks.
+// The template never changes and nothing rewrites the signer's words: each
+// blank holds exactly what they confirmed.
+
+/** @typedef {{ id: string, label: string, ask: string, hint: string, needs?: 'when', optional?: boolean }} Question */
+/** @typedef {{ id: string, label: string, kind: 'text' | 'email' | 'choice', options?: string[], placeholder?: string, required?: boolean }} Typed */
+/** @typedef {{ id: string, form: string, name: string, card: string, subject: string, typed: Typed[], questions: Question[], open: string[], close: string[], rights?: boolean }} Letter */
+
+const IDENTITY = {
+  id: 'identity', label: 'I am', kind: 'choice',
+  options: ['Deaf', 'DeafBlind', 'hard of hearing'], required: true,
+};
+
+/** @type {Letter[]} */
+export const LETTERS = [
+  {
+    id: 'interpreter',
+    form: 'SH-1',
+    name: 'Ask for an interpreter',
+    card: 'For a class, a job, an appointment, a meeting or an event.',
+    subject: 'Request for an ASL interpreter',
+    typed: [
+      { id: 'name', label: 'Your name', kind: 'text', placeholder: 'Maya Ortiz', required: true },
+      { id: 'to', label: 'Who gets this letter?', kind: 'text', placeholder: 'Lakeside Community College', required: true },
+      IDENTITY,
+    ],
+    questions: [
+      { id: 'purpose', label: 'What it is for', ask: 'What do you need the interpreter for?', hint: 'A person explains what an interpreter is needed for, such as a class, a job interview, a meeting or an event.' },
+      { id: 'when', label: 'When', ask: 'What day and time is it?', hint: 'A person gives a day, a date and a time.', needs: 'when' },
+      { id: 'where', label: 'Where', ask: 'Where is it?', hint: 'A person says where something takes place: a building, a room, an address or online.' },
+      { id: 'kind', label: 'What works best for me', ask: 'What kind of interpreter works best for you?', hint: 'A person says which interpreter they prefer: in person, by video, or a Deaf interpreter.' },
+      { id: 'more', label: 'Please also know', ask: 'Do you want to tell them anything else?', hint: 'A person adds one more detail for the people who will book the interpreter.', optional: true },
+    ],
+    open: [
+      'I am {identity} and I use American Sign Language (ASL). Please provide a qualified ASL interpreter for me.',
+    ],
+    close: ['Please tell me in writing when the interpreter is booked.'],
+    rights: true,
+  },
+  {
+    id: 'repair',
+    form: 'SH-2',
+    name: 'Ask my landlord for a repair',
+    card: 'For something broken at home that is not an emergency.',
+    subject: 'Repair request',
+    typed: [
+      { id: 'name', label: 'Your name', kind: 'text', placeholder: 'Maya Ortiz', required: true },
+      { id: 'to', label: 'Who gets this letter?', kind: 'text', placeholder: 'Birch Street Apartments', required: true },
+      { id: 'home', label: 'Your home', kind: 'text', placeholder: 'Unit 4B', required: true },
+      IDENTITY,
+    ],
+    questions: [
+      { id: 'broken', label: 'What needs repair', ask: 'What is broken?', hint: 'A tenant says what is broken in their home, such as a sink, a heater, a door or a light.' },
+      { id: 'since', label: 'When it started', ask: 'When did it start?', hint: 'A tenant says when a problem at home started.', needs: 'when' },
+      { id: 'effect', label: 'What it does to my home', ask: 'What problem does it cause for you?', hint: 'A tenant describes how a broken thing affects daily life.' },
+      { id: 'visit', label: 'When someone can come', ask: 'When can someone come to fix it?', hint: 'A tenant gives days and times when a repair person can visit.', needs: 'when' },
+    ],
+    open: ['Please repair a problem in my home, {home}.'],
+    close: [
+      'I am {identity} and I use American Sign Language (ASL). Please write to me instead of calling. When someone comes, please have them write or bring an interpreter.',
+    ],
+  },
+];
+
+/** The rights line is fixed text based on ada.gov. It is off until the signer turns it on. */
+export const RIGHTS_LINE =
+  'In the United States, the Americans with Disabilities Act (ADA) requires state and local governments, and businesses and nonprofits that serve the public, to communicate effectively with people who have communication disabilities. They cannot require me to bring my own interpreter. Details: https://www.ada.gov/resources/effective-communication/';
+
+export const MADE_WITH = 'I signed my answers in ASL and checked this letter in ASL before sending it.';
+
+/** Topics Sign-Speak does not allow, or that need a person instead of an app. */
+const NOT_HERE = [
+  { why: 'an emergency', test: /\b(911|emergency|ambulance|overdose|suicid\w*|heart attack|on fire)\b/i },
+  { why: 'medical care', test: /\b(diagnos\w*|symptoms?|prescri\w*|surger\w*|medical history|consent to treatment)\b/i },
+  { why: 'the police or a court', test: /\b(police|officer|arrest\w*|court|judge|lawsuit|immigration|asylum)\b/i },
+  { why: 'a loan or credit', test: /\b(loan|mortgage|credit (check|score|application)|lending)\b/i },
+];
+
+/** @param {string} text @returns {string | null} why this app should not handle it */
+export function notHere(text) {
+  return NOT_HERE.find((t) => t.test.test(text))?.why ?? null;
+}
+
+/**
+ * Turns pasted lines into questions the avatar can ask.
+ * @param {string} pasted
+ * @returns {{ questions: Question[], refused: string | null, dropped: number }}
+ */
+export function questionsFrom(pasted) {
+  const refused = notHere(pasted);
+  const lines = pasted.split('\n')
+    .map((l) => l.replace(/^\s*(\d{1,2}[.)]|[-*•])\s*/, '').replace(/[_.]{3,}\s*$/, '').trim())
+    .filter((l) => l.length > 2);
+  const kept = lines.slice(0, 8);
+  const questions = kept.map((line, i) => {
+    const label = line.replace(/[:?]\s*$/, '').slice(0, 80);
+    const ask = /[?]$/.test(line) ? line : `Please tell me: ${label.charAt(0).toLowerCase()}${label.slice(1)}.`;
+    const needs = /\b(when|date|time|day)\b/i.test(line) ? /** @type {const} */ ('when') : undefined;
+    return { id: `q${i + 1}`, label, ask: ask.slice(0, 160), hint: `An answer to the question: ${label}`, needs };
+  });
+  return { questions, refused, dropped: lines.length - kept.length };
+}
+
+/** @param {Question[]} questions @returns {Letter} */
+export function customLetter(questions) {
+  return {
+    id: 'custom', form: 'SH-0', name: 'My own questions', card: '', subject: 'My answers',
+    typed: [{ id: 'name', label: 'Your name', kind: 'text', placeholder: 'Maya Ortiz', required: true }],
+    questions, open: [], close: [],
+  };
+}
+
+const fill = (/** @type {string} */ line, /** @type {Record<string, string>} */ typed) =>
+  line.replace(/\{(\w+)\}/g, (_, k) => (typed[k] ?? '').trim() || '____');
+
+/** Tidies only the edges: spaces, first capital, final period. The words stay as signed. */
+export function tidy(/** @type {string} */ text) {
+  const t = text.replace(/\s+/g, ' ').trim();
+  if (!t) return '';
+  const capped = t.charAt(0).toUpperCase() + t.slice(1);
+  return /[.!?]$/.test(capped) ? capped : `${capped}.`;
+}
+
+/**
+ * @typedef {{ kind: 'fixed' | 'answer', text: string, label?: string, q?: string }} Line
+ * @param {Letter} letter
+ * @param {Record<string, string>} typed
+ * @param {Record<string, { text: string, locked: boolean }>} answers
+ * @param {{ rights?: boolean, replyUrl?: string }} [extra]
+ * @returns {Line[]} every line, marked as fixed template or as the signer's own answer
+ */
+export function compose(letter, typed, answers, extra = {}) {
+  /** @type {Line[]} */
+  const lines = [];
+  if (typed.to) lines.push({ kind: 'fixed', text: `Hello ${typed.to.trim()},` });
+  for (const l of letter.open) lines.push({ kind: 'fixed', text: fill(l, typed) });
+  for (const q of letter.questions) {
+    const a = answers[q.id];
+    if (a?.locked && a.text.trim()) lines.push({ kind: 'answer', label: q.label, text: tidy(a.text), q: q.id });
+  }
+  for (const l of letter.close) lines.push({ kind: 'fixed', text: fill(l, typed) });
+  if (extra.rights && letter.rights) lines.push({ kind: 'fixed', text: RIGHTS_LINE });
+  if (extra.replyUrl) lines.push({ kind: 'fixed', text: `You can reply here in one minute: ${extra.replyUrl}` });
+  lines.push({ kind: 'fixed', text: `Thank you,\n${(typed.name ?? '').trim() || '____'}` });
+  lines.push({ kind: 'fixed', text: MADE_WITH });
+  return lines;
+}
+
+/** @param {Line[]} lines */
+export function plainText(lines) {
+  return lines.map((l) => (l.kind === 'answer' ? `${l.label}: ${l.text}` : l.text)).join('\n\n');
+}
+
+/** Questions that still block a finished letter. */
+export function openQuestions(/** @type {Letter} */ letter, /** @type {Record<string, { text: string, locked: boolean }>} */ answers) {
+  return letter.questions.filter((q) => !q.optional && !(answers[q.id]?.locked && answers[q.id].text.trim()));
+}

@@ -1,0 +1,20 @@
+name = "sign-here"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+
+[assets]
+directory = "public"
+binding = "ASSETS"
+run_worker_first = ["/api/*", "/r/*"]
+
+# Counters for the caps below, and the reply links (30 days, then gone).
+# No signing video is ever stored.
+[[kv_namespaces]]
+binding = "DATA"
+id = "REPLACE_ME"
+
+[vars]
+CALLS_PER_VISITOR = "30"
+CALLS_PER_DAY = "400"
+READS_PER_VISITOR = "120"
+READS_PER_DAY = "1500"

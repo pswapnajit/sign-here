@@ -1,0 +1,19 @@
+{
+  "name": "sign-here",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "description": "English paperwork, done in ASL. A signing avatar asks, you sign the answer, and it signs the English back before your name goes on it.",
+  "scripts": {
+    "dev": "node tools/dev.mjs",
+    "worker": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "clips": "node tools/make-clips.mjs",
+    "roundtrip": "node tools/roundtrip.mjs",
+    "test": "node --test --experimental-transform-types --no-warnings test/*.test.js test/*.test.ts"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261203.1",
+    "wrangler": "^4.171.0"
+  }
+}
