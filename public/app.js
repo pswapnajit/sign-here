@@ -266,7 +266,8 @@ function setPhase(phase, s) {
   $('caption').textContent = s.caption ?? '';
   $('caption').classList.toggle('english', Boolean(s.english));
   $('fixer').hidden = phase !== 'fix';
-  if (!['check', 'confirm'].includes(phase)) { $('chips').replaceChildren(); $('second').hidden = true; }
+  if (!['check', 'confirm'].includes(phase)) $('chips').replaceChildren();
+  $('second').hidden = phase !== 'choose';
   $('keys').innerHTML = s.keys ?? '';
   $('actions').replaceChildren(...(s.actions ?? []).map((a) => el('button', {
     type: 'button', className: `big ${a.look ?? ''}`, html: `${a.icon ? icon(a.icon) : ''}<span>${a.label}</span>`, onclick: a.on, data: { key: a.key ?? '' },
@@ -562,13 +563,25 @@ async function secondReading(/** @type {Blob} */ blob, /** @type {any} */ q, /**
   if (!second?.text || !still() || app.turn < turn) return;
   const { agree } = compare(first, second.text);
   if (agree) return;
-  const pick = (/** @type {string} */ text) => { $('second').hidden = true; Object.assign(app.answers[q.id], { text: tidy(text), seen: false }); app.call?.hush?.(); check(); };
-  $('second').hidden = false;
-  $('second').replaceChildren(
-    el('p', {}, el('b', {}, 'A second reading is different. Which one did you mean?')),
-    el('button', { type: 'button', className: 'big', onclick: () => pick(first) }, first),
-    el('button', { type: 'button', className: 'big', onclick: () => pick(second.text) }, tidy(second.text)),
-  );
+  // Until one is picked there is no "yes" on screen, so the wrong one cannot slip through.
+  app.turn++;
+  app.call?.hush?.();
+  setPhase('choose', { cue: 'I read this in two ways. Which one did you mean?', look: 'avatar', actions: choices().slice(1) });
+  const opened = performance.now();
+  const pick = (/** @type {string} */ text) => {
+    if (performance.now() - opened < 500) return; // a press meant for the button that was here before
+    Object.assign(app.answers[q.id], { text: tidy(text), seen: false });
+    app.call?.hush?.();
+    check();
+  };
+  const watch = (/** @type {string} */ text) => { $('caption').textContent = text; signLive(text); };
+  // Two English sentences are hard to compare if English is the problem, so
+  // each one can be watched in ASL before choosing.
+  const option = (/** @type {string} */ text) => el('div', { className: 'option' },
+    el('p', {}, text),
+    ...(isLive() ? [el('button', { type: 'button', className: 'big', html: `${icon('eye')}<span>Watch</span>`, ariaLabel: `Watch in ASL: ${text}`, onclick: () => watch(text) })] : []),
+    el('button', { type: 'button', className: 'big flagged', ariaLabel: `I meant: ${text}`, onclick: () => pick(text) }, 'This one'));
+  $('second').replaceChildren(option(first), option(tidy(second.text)));
 }
 
 /* ---------- the letter ---------- */

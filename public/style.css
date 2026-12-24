@@ -139,7 +139,10 @@ button, .big { font: inherit; color: inherit; cursor: pointer; }
 .chips:empty, .keys:empty { display: none; }
 .chip { background: var(--flag); border-radius: 6px; padding: 3px 12px; font: 700 1.1rem var(--type); }
 .second { background: var(--paper); border: 2px solid var(--ink); border-radius: 8px; padding: 14px 16px; display: grid; gap: 10px; }
-.second .big { min-height: 48px; font-family: var(--type); font-weight: 700; justify-content: flex-start; text-align: left; }
+.option + .option { border-top: 1.5px solid var(--rule); padding-top: 12px; }
+.option { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; }
+.option p { flex: 1 1 240px; font: 700 1.12rem/1.35 var(--type); }
+.option .big { min-height: 48px; padding: 6px 16px; }
 .fixer .field textarea { background: var(--paper); }
 .actions { display: flex; flex-wrap: wrap; gap: 12px; }
 .actions .big { flex: 1 1 150px; padding-inline: 14px; }

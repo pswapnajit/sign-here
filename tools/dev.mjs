@@ -12,6 +12,9 @@ const key = existsSync(envFile) ? (readFileSync(envFile, 'utf8').match(/^SIGN_SP
 const { default: worker } = await import('../src/index.ts');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json', '.mp4': 'video/mp4', '.woff2': 'font/woff2', '.jpg': 'image/jpeg', '.png': 'image/png' };
 
+// The same headers as the live site, so a blocked script or video shows up here first.
+const HEADERS = Object.fromEntries(readFileSync(join(root, 'public/_headers'), 'utf8').split('\n').filter((l) => /^\s+\S/.test(l)).map((l) => [l.slice(0, l.indexOf(':')).trim(), l.slice(l.indexOf(':') + 1).trim()]));
+
 async function asset(pathname, range) {
   let p = decodeURIComponent(pathname);
   if (p === '/') p = '/index.html';
@@ -21,7 +24,7 @@ async function asset(pathname, range) {
   if (!file.startsWith(root)) return new Response('no', { status: 403 });
   try {
     const body = await readFile(file);
-    const headers = { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store', 'accept-ranges': 'bytes' };
+    const headers = { ...HEADERS, 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store', 'accept-ranges': 'bytes' };
     const m = range?.match(/bytes=(\d+)-(\d*)/);
     if (m) {
       const [a, b] = [Number(m[1]), m[2] ? Number(m[2]) : body.length - 1];

@@ -43,8 +43,10 @@ async function fillIn(p, start = 'camera') {
   await p.page.check('#agree');
   await p.page.click(`button[value=${start}]`);
 }
-async function end(p) {
+/** Errors are counted before the screenshot, because taking one adds a style that the page's own rules refuse. */
+async function end(p, picture) {
   p.check('no errors in the console', p.errors.length === 0, p.errors.slice(0, 3).join(' | '));
+  if (picture) await p.page.screenshot({ path: `work/${picture}.png`, fullPage: true });
   await p.page.context().close();
 }
 
@@ -100,8 +102,7 @@ const scenarios = {
     await page.click('#copy');
     const copied = await page.evaluate(() => navigator.clipboard.readText());
     check('the copied letter is complete', /Hello Lakeside/.test(copied) && /Maya Ortiz/.test(copied) && /checked them in ASL/.test(copied));
-    await page.screenshot({ path: 'work/e2e-letter.png', fullPage: true });
-    await end(p);
+    await end(p, 'e2e-letter');
   },
   async 'two readings differ'() {
     const p = await visit(chrome, 'two readings differ', { second: 'I have a chemistry test at the college' });
@@ -112,7 +113,11 @@ const scenarios = {
     await page.click('text=Start reading now'); await phase('signing'); await page.waitForTimeout(500); await page.click('text=I am done');
     check('shows both and asks', await page.waitForSelector('#second:not([hidden])', { timeout: 9000 }).then(() => true, () => false));
     await page.screenshot({ path: 'work/e2e-second.png' });
-    await page.click('#second button >> nth=1');
+    await page.click('#second .option >> nth=1 >> text=Watch');
+    check('there is no yes until one is picked', (await page.locator('#actions >> text=Yes').count()) === 0);
+    check('each reading can be watched in ASL before choosing', (await p.caption()) === 'I have a chemistry test at the college.' && (await p.locked()) === 0);
+    await page.waitForTimeout(400);
+    await page.click('#second .option >> nth=1 >> text=This one');
     check('the chosen words are signed back again before the yes', (await phase('confirm')) && (await p.caption()) === 'I have a chemistry test at the college.' && (await p.locked()) === 0, await p.caption());
     await page.click('text=Sign again');
     check('signing again starts over', await phase('listen'));
@@ -129,8 +134,7 @@ const scenarios = {
     check('the sample signer still works', await phase('ask'));
     await page.click('text=I am ready to answer');
     check('and is read', await phase('confirm', 20_000), await p.caption());
-    await page.screenshot({ path: 'work/e2e-safari.png' });
-    await end(p);
+    await end(p, 'e2e-safari');
   },
 };
 const only = process.argv[2];
