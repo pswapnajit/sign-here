@@ -20,7 +20,7 @@ let good = 0;
 const SAMPLE = { purpose: 'I have a biology class at the college.', when: 'The class is on Tuesday at 2 pm.', where: 'It is in room 214.', kind: 'I want an interpreter in person, not on video.' };
 const clip = (text) => ({ src: '/clips/x.webm', text });
 const MANIFEST = { ask: {}, ui: { intro: clip('This is Sign Here.') }, sample: { ...Object.fromEntries(Object.entries(SAMPLE).map(([k, t]) => [`interpreter-${k}`, clip(t)])), yes: clip('Yes.'), no: clip('No.'), one: clip('One.'), two: clip('Two.') } };
-const saved = (more = {}) => `localStorage.setItem('sign-here:1', '${JSON.stringify({ letterId: 'interpreter', typed: { name: 'Maya Ortiz', to: 'Lakeside Community College', identity: 'Deaf' }, answers: { ...Object.fromEntries(Object.entries(SAMPLE).map(([k, text]) => [k, { text, locked: true, seen: true, how: 'signed' }])), more: { text: '', locked: false, skipped: true } }, extras: true, signed: true, watched: true, ...more })}')`;
+const saved = (more = {}) => `localStorage.setItem('sign-here:1', '${JSON.stringify({ id: 'letter-1', letterId: 'interpreter', typed: { name: 'Maya Ortiz', to: 'Lakeside Community College', identity: 'Deaf' }, answers: { ...Object.fromEntries(Object.entries(SAMPLE).map(([k, text]) => [k, { text, locked: true, seen: true, how: 'signed' }])), more: { text: '', locked: false, skipped: true } }, extras: true, signed: true, watched: true, ...more })}')`;
 /** Every run is another visitor. Otherwise the fifth run of a day reaches the site's own limits. */
 const WHO = { 'cf-connecting-ip': `10.${Array.from({ length: 3 }, () => Math.floor(Math.random() * 256)).join('.')}` };
 /** Runs long waits of the app in a moment, for example { 150000: 2500 }. */
@@ -698,7 +698,7 @@ const scenarios = {
     await tab.evaluate(() => localStorage.clear());
     await page.click('.back');
     check('a letter that is gone is not offered', await p.view('home') && await page.locator('#resume').isHidden());
-    await other(); await tab.evaluate(saved());
+    await other(); await tab.evaluate(saved({ id: 'letter-2' }));
     await page.click('button[value=type]');
     check('a letter from another tab is not erased without a word', (await page.textContent('#setup-error')).includes('erases the other'), await page.textContent('#setup-error'));
     await page.click('.back');

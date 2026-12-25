@@ -34,6 +34,7 @@ function digits(/** @type {string} */ words) {
 const WORD = `(?:${Object.keys(NUMBER_WORDS).join('|')}|zero)`;
 const UNIT = '(?:hours?|minutes?|days?|weeks?|months?|years?|people|persons?|dollars?|percent|times)\\b';
 const COUNT = `(?:\\d+|${ONES.join('|')})`;
+const NUMBERED = COUNT.replace('one|', '');
 const LONG = '(?:hour|minute|day|week|month|year)s?';
 const FULL = `(?:${MONTHS.map((m) => m[0].toUpperCase() + m.slice(1)).join('|')})`;
 const NTH = '(?:st|nd|rd|th)';
@@ -62,6 +63,16 @@ const RULES = [
   [/\b(?:12\s+)?noon\b/gi, '12 pm'],
   [/\b(?:12\s+)?midnight\b/gi, '12 am'],
   [/\bbetween\s+(\S+(?:\s+[ap]\.?m\.?)?)\s+and\s+/gi, 'from $1 to '],
+  // "Thursday morning at 10" is "Thursday at 10 am".
+  [/\b(?:(?:in|on) the )?(morning|afternoon|evening)\s+at\s+(\d{1,2}(?::\d\d)?)(?:\s*[ap]\.?m\b\.?)?(?!\d|\s*[ap]\.?m)/gi, (/** @type {string} */ _, /** @type {string} */ part, /** @type {string} */ at) => `at ${at} ${/morning/i.test(part) ? 'am' : 'pm'}`],
+  // How long.
+  [/\bhalf an hour\b|\ba half[- ]hour\b/gi, '30 minutes'],
+  [/(?<!\b(?:dollars?|times?|once|\d)\s)\ban hour\b/gi, '1 hour'],
+  [re(`\\b(${NUMBERED}) more (?=${LONG}\\b)`), '$1 '],
+  [/\bboth (?:of )?(?=(?:my|our|the|his|her|their|your)\b)/gi, '2 of '],
+  [re(`(?<!\\b(?:the|my|our|your|${MONTHS.join('|')})\\s)\\bfirst(?=\\s*(?:$|[.,;!?]|(?:and|then|before)\\b))`), ''],
+  [re(`\\bfor\\s+((?:about\\s+)?${COUNT}\\s+${LONG})(?:\\s+now)?,\\s+(?=[^.!?]*\\b(?:has|have)\\s+(?:not\\s+)?been\\b)`), '$1 ago '],
+  [re(`\\beach (?=${DAY})`), 'every '],
   // Number words, once the times are out of the way.
   [re(`\\b${WORD}(?:(?:[\\s-]+|(?<=hundred|thousand)\\s+and\\s+)${WORD})+\\b`), digits],
   [re(`\\b(?:(${TENS.join('|')})[\\s-]+)?(${ORDINALS.join('|')}|thirtieth)\\b`), (/** @type {string} */ _, /** @type {string | undefined} */ tens, /** @type {string} */ nth) => `${(tens ? NUMBER_WORDS[tens.toLowerCase()] : 0) + (ORDINALS.indexOf(nth.toLowerCase()) + 1 || 30)}th`],

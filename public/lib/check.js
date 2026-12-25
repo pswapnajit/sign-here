@@ -29,7 +29,7 @@ const isHour = (/** @type {string} */ text, /** @type {number} */ at, /** @type 
 /** Small words that carry no detail of their own. */
 const SMALL = new Set(("a an the and or but to of in on at for with is am are was were be been being it its this that these those there here i me my mine we us our you your he him his she her they them their do does did have has had "
   + 'will would can could should may might so as by from about just please very really also too then all any some much many more lot lots who whom which because if when while able get gets got go goes going come comes coming came '
-  + 'up out onto into over off anywhere someone somebody something thank thanks okay ok').split(' '));
+  + 'up out onto into over off anywhere anything anyone anybody someone somebody something thank thanks okay ok').split(' '));
 /** Other words that open a sentence, so their capital letter does not make them a name. */
 const OPENERS = new Set(('all some any many more lots since after before until every each both either neither only maybe sometimes usually yes no not now next last today tomorrow what where why how whose hello hi dear '
   + 'ask call tell contact meet send see same nobody everyone everybody anybody anyone most many other another one two three').split(' '));
@@ -159,18 +159,21 @@ function stem(/** @type {string} */ w) {
 const IRREGULAR = ['see saw seen', 'take took taken', 'give gave given', 'write wrote written', 'teach taught', 'buy bought', 'bring brought', 'send sent', 'pay paid', 'say said', 'tell told', 'find found', 'lose lost', 'feel felt',
   'fall fell fallen', 'sleep slept', 'drive drove driven', 'eat ate eaten', 'know knew known', 'meet met', 'sit sat', 'stand stood', 'run ran', 'hear heard', 'hold held', 'keep kept', 'make made', 'speak spoke spoken', 'wake woke woken',
   'wear wore worn', 'throw threw thrown', 'catch caught', 'think thought', 'understand understood', 'choose chose chosen', 'ride rode ridden', 'freeze froze frozen', 'steal stole stolen', 'sell sold', 'spend spent', 'show shown',
-  'grow grew grown', 'build built', 'break broke broken', 'do done'];
+  'grow grew grown', 'build built', 'break broke broken', 'do done', 'forget forgot forgotten'];
 /** Two models may pick another word for the same sign. These do not change what was said. */
 const SAME = new Map([...IRREGULAR, 'yes yeah yep yup', 'start begin began begun since', 'every each', 'problem trouble issue', 'class course lesson', 'repair fix', 'teacher instructor professor',
   'interpreter interpret interpretation', 'mother mom', 'father dad', 'child children kid', 'doctor physician dr', 'large big', 'small little', 'sick ill', 'person people',
-  'many much lot lots', 'some few several', 'all whole entire', 'more another extra', 'leak drip', 'clog block plug', 'fridge refrigerator', 'heater heat', 'bathroom restroom', 'home house',
+  'many much lot lots', 'some few several', 'all whole entire', 'more another extra longer', 'leak drip', 'clog block plug', 'fridge refrigerator', 'heater heat', 'bathroom restroom', 'home house',
   'job work', 'allergy allergic', 'help assist assistance', 'schedule book reserve', 'phone telephone cellphone', 'power electricity electric', 'available free', 'tv television', 'photo picture', 'hurt ache pain sore painful',
   'boss manager supervisor', 'worker employee staff', 'hallway hall corridor', 'absent miss', 'noise noisy loud', 'store shop', 'faucet tap', 'trash garbage', 'couch sofa', 'zoom online',
-  'female woman', 'male man', 'end finish complete graduate', 'close shut', 'contact reach', 'answer reply respond', 'now current currently', 'roach cockroach', 'vomit puke', 'spoil rot rotten']
+  'female woman', 'male man', 'end finish complete graduate', 'close shut', 'contact reach', 'answer reply respond', 'quit leave left', 'join member participate', 'meeting conference', 'city town', 'apartment flat', 'elevator lift',
+  'cost fee price charge', 'bike bicycle', 'spot place space', 'kind nice friendly', 'plain simple', 'change move switch reschedule', 'new replacement', 'stairs stair staircase stairway stairwell', 'sit sat seat', 'ask request', 'test exam', 'bill invoice',
+  'medicine medication drug', 'surgery operation', 'subtitle caption captioning', 'smell odor stink', 'bug insect', 'mouse mice', 'angry mad', 'scared afraid', 'worry concern', 'happy glad', 'expensive costly', 'allow let permit', 'mail post',
+  'car vehicle', 'form paper paperwork document', 'enroll register', 'bulb lamp light', 'bathtub tub', 'floor ground', 'text message', 'correct right', 'wrong incorrect', 'quick fast', 'job experience', 'still yet', 'wet damp soaked', 'dirty filthy', 'now current currently', 'roach cockroach', 'vomit puke', 'spoil rot rotten']
   .flatMap((row) => { const [first, ...rest] = row.split(' ').map(stem); return rest.map((w) => /** @type {[string, string]} */ ([w, first])); }));
 const root = (/** @type {string} */ w) => SAME.get(stem(w)) ?? stem(w);
 const roots = (/** @type {string} */ list) => new Set(list.split(' ').map(root));
-/** To want, to need and to like something: on a form all of them ask for it. */
+/** To want, to need and to like something: on a form, all of them ask for it. */
 const ASKING = roots('want need like prefer wish');
 const NEGATIONS = ['not', 'no', 'never', 'without', 'cannot', 'nobody', 'nothing', 'none', 'except', 'unless', 'stopped'];
 /** Small words for an amount. "All the lights" and "some of the lights" are two different repairs. */
@@ -178,10 +181,12 @@ const AMOUNTS = new Set('all some many much more lot lots'.split(' '));
 /** Which one, or of what kind. If only one reading has such a word, the other has lost a detail. */
 const KINDS = roots('kitchen bathroom bedroom hallway closet basement garage laundry upstairs downstairs lobby library cafeteria gym attic balcony roof ceiling tactile protactile certified female male woman man '
   + 'inperson hot cold late early service part full xfront xback xleft xright xside xtop xbottom');
+/** How something is, or what it does without anybody. */
+const STATES = roots('leak broken clog cost mold noisy smell cold hot wet dirty open close late start end works');
 /** Family and friends. Nobody else on a form can stand in for them. */
 const RELATIVES = roots('son daughter child mother father parent sister brother wife husband partner friend neighbor aunt uncle grandmother grandfather grandma grandpa cousin baby roommate');
-/** Somebody else than "I" and "you". */
 const BROKEN = root('broken');
+/** Somebody else than "I" and "you". */
 const PEOPLE = new Set([...RELATIVES, ...roots('teacher student doctor nurse manager landlord owner interpreter plumber electrician speaker presenter family worker tenant counselor principal dentist lawyer agent driver cook')]);
 const [ME, YOU, THEM] = ['(me)', '(you)', '(them)'];
 /** @type {Record<string, string>} */
@@ -196,6 +201,18 @@ const spoken = (/** @type {string} */ text) => text.toLowerCase().replace(/’/g
   .replace(/\b(new|old|other|another|same|different|better|this|that|the|first|second|third|last|next) one\b/g, '$1')
   .replace(/\b(?:(?:do|does|did|is|are|was|were|will|can|could)\s+)?not\s+(?:(?:be|go|come|going|coming|attend)\s+)?(?:(?:at|to|in)\s+)?(school|class)\b/g, 'miss $1')
   .replace(/\bair condition(?:er|ing)\b|\ba\/c\b/g, 'ac').replace(/\b(?:throw|threw|throwing|thrown) up\b/g, 'vomit').replace(/\b(?:go|goes|went|gone) bad\b/g, 'spoil').replace(/\b(?:close to|nearby)\b/g, 'near').replace(/\bbefore(?=\s*(?:$|[.,;!?]))/g, ' ')
+  .replace(/\b(neighb|col|fav|behavi|lab|hon)our/g, '$1or').replace(/\bmould/g, 'mold').replace(/\bcentre/g, 'center').replace(/\bprogramme/g, 'program').replace(/\bnext door\b/g, 'neighbor')
+  // "The oven works, but the fridge doesn't."
+  .replace(/\b(work(?:s|ing)?\b[^.!?]{0,60}\bbut\b[^.!?]{0,60}?) (?:does|do|is|are) not(?=\s*(?:$|[.,;!?]))/g, '$1 is broken').replace(/\bout of (?:order|service)\b/g, 'broken')
+  .replace(/\bnot (?:(?:be|been|come|arrive|get here) )?on time\b/g, 'late').replace(/\b(?:can|could) not afford\b/g, 'costs too much').replace(/\b(?:is|are) not possible for (?:me|us) to\b/g, 'i can not').replace(/\bmake it(?=\s*(?:$|[.,;!?]|(?:to|on|at|by|in|tonight|today|tomorrow|there|then)\b))/g, 'come').replace(/\b(?:have|has|did) not (?:received?|got|gotten|get)\b/g, 'wait for')
+  .replace(/\bwater (?:has been |have been |is |was |keeps )?(?:comes?|coming|came|gets?|runs?|running|drips?|dripping|leaks?|leaking) (?:in|out|through|down|from)\b/g, 'leaks').replace(/\bput (?:it |this |that |them |everything )?in writing\b/g, 'write').replace(/\bwrite (it |this |that |them )?down\b/g, 'write $1')
+  .replace(/\b(?:at )?what time\b/g, 'when').replace(/\b(?:do you know|(?:can|could) you tell me|(?:please )?(?:tell me|let me know)|i (?:want|need|would like|like)? ?to know)(?= (?:when|what|where|how|who|which|if|whether|why)\b)/g, ' ')
+  .replace(/\blet (me|us) know\b/g, 'tell $1').replace(/\bi (?:need|want|would like|like) to know\b/g, 'tell me').replace(/\b(?:become|be|am|been) (?:a )?members?\b/g, 'join').replace(/\bcheck(?:ed|ing|s)? out\b/g, 'borrow')
+  .replace(/\b(?:is|are|was|were|went|has gone) missing\b/g, 'is lost').replace(/\bteaches (me|us)\b/g, 'is my teacher').replace(/\bmy (?:first |main |own )?language is\b/g, 'i use').replace(/\btrained\b|\btraining\b/g, 'learn').replace(/\bhave (?:the )?time\b/g, 'am free')
+  .replace(/\b(?:got|received|had|get) an? (call|email|text|message) from ((?:the |my |our |your |his |her )?[a-z]+)/g, '$2 $1').replace(/\b(?:i|we) heard ((?:about|that)\b[^.!?]*?) from ((?:my |the |our |a )?[a-z]+(?: [a-z]+)?)/g, '$2 told me $1')
+  .replace(/\bforgot (?=(?:my|the|his|her|our|their)\b[^.!?]*\b(?:at|on|in)\b)/g, 'left ').replace(/\b(lunch|mail|tool) box/g, '$1box').replace(/\b(?:is|are) (?:fine|ok|okay|all right)\b/g, 'works').replace(/\b(?:(?:take|have) a )?look at\b|\binspect\b/g, 'check')
+  .replace(/\bfill(ed|ing|s)? (?:out|in|up)\b/g, 'fill$1').replace(/\b(heat|heater|heating|power|electricity|water|lights?|internet|gas|ac) (?:has been|have been|is|are|was|were|went|goes) off\b/g, '$1 is broken')
+  .replace(/\bany ?more\b/g, ' ').replace(/\bnumber (?=\d)/g, ' ').replace(/\ba (?:set|pair|bunch) of\b/g, 'some').replace(/\b(bus|train|subway|police|fire|gas) (stop|station)s?\b/g, '$1$2')
   .replace(/\bno one\b/g, 'nobody').replace(/\bno longer\b|\b(?:unable|not able) to\b/g, 'not').replace(/\bother than\b/g, 'except').replace(/\bstopped(?! \w+ing\b)/g, 'stop')
   .replace(/\bin[- ]person\b/g, 'inperson').replace(/\bwashing machine/g, 'washer').replace(/\bnext to\b/g, 'beside').replace(/\bright (?:now|away)\b/g, 'now').replace(/\bthank you\b/g, ' ')
   .replace(/\b(?:be|been|come|go|get|is|are|am) back (?=(?:to|at|in|on|from|by|before|after)\b)/g, 'return ').replace(/\b(stomach|head|tooth|ear|back)aches?\b/g, '$1 ache')
@@ -213,23 +230,128 @@ function rest(/** @type {string} */ text, /** @type {{ text: string, at: number 
   return text;
 }
 
+const WHO = { me: 'I', us: 'we', him: 'he', her: 'she', them: 'they' };
+const low = (/** @type {string} */ text) => text.replace(/^\s*(?:The|A|An|My|Our|Your|His|Her|Their|This|That|These|Those|It|He|She|They|We|You|All|Some)\b/, (w) => w.toLowerCase());
+/**
+ * One order for what can be said in two. "The book was returned by me" is
+ * "I returned the book", and "I left after cleaning" is "cleaning before I left".
+ */
+const inOrder = (/** @type {string} */ text) => text.replace(/[^.!?;]+(?:\.(?=\w)[^.!?;]+)*/g, (sentence) => {
+  const s = sentence.replace(/^(\s*)(.*?)\b((?:(?:will|can|should|has|have|had|could|must|may|to|needs to|has to)\s+)?)(?:be|been|is|are|was|were|got|being)\s+([a-z]+(?:ed|en|t|wn|de|ld|ne|rn|ght|id|ad))\b((?:\s+(?:up|out|in|off|down|away|back|over|on))?)([^,]*?)\s+by\s+((?:the|my|our|your|his|her|their|a|an)\s+[a-z]+|me|us|him|her|them|somebody|someone|(?!(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|January|February|March|April|May|June|July|August|September|October|November|December)\b)\p{Lu}\p{L}+)\b(?!\s+(?:end|door|window|time|way|day)\b)/u,
+    (all, gap, what, aux, verb, particle, more, who) => (/\b(?:end|door|window|time|way|day|entrance|sink|stairs|phone|mail|bus|train)$/.test(who) || /\bnot\b|n['’]t\b/.test(what + aux) ? all : `${gap}${WHO[/** @type {keyof typeof WHO} */ (who)] ?? who} ${aux}${verb}${particle} ${low(what).trim()}${more}`));
+  const clause = '(?:(?:i|we|he|she|they|you|it|my|our|the|his|her|their)\\s|[a-z]+ing\\b)';
+  const [, first, then] = s.match(new RegExp(`^\\s*after\\s+(${clause}[^,]*),\\s*(.+)$`, 'i')) ?? [];
+  if (first) return ` ${first} before ${low(then)}`;
+  const [, last, earlier] = s.match(new RegExp(`^\\s*(.+?),?\\s+after\\s+(${clause}.*)$`, 'i')) ?? [];
+  if (last) return ` ${earlier} before ${low(last)}`;
+  const [, next, now] = s.match(new RegExp(`^\\s*before\\s+(${clause}[^,]*),\\s*(.+)$`, 'i')) ?? [];
+  return next ? ` ${now} before ${next}` : s;
+});
+
 /** The words that carry the meaning, in their order. */
 const content = (/** @type {string} */ text) => words(text.replace(/\b(?:instead of|rather than)\b/gi, ' ')).map(number).filter((w) => !NEGATIONS.includes(w))
   .flatMap((w) => (Object.hasOwn(PRONOUNS, w) ? [PRONOUNS[w]] : (SMALL.has(w) && !AMOUNTS.has(w)) || ASKING.has(root(w)) ? [] : [root(w)]));
 
 const NO = /^\s*no\s*[,.!]/i;
-/** The word each "not" is about. "In person, not on video" and "on video, not in person" share every word. */
+/**
+ * What each "not" is about: the word after it, or else who and when. "In
+ * person, not on video" and "on video, not in person" share every word.
+ * @returns {{ about: string | null, who: string[], when: string[] }[]}
+ */
 const negated = (/** @type {string} */ text) => clauses(text.replace(NO, ' ').replace(/\b(?:instead of|rather than)\b/gi, 'not')).flatMap((c) => c.split(/[,:](?!\d)/)).flatMap((clause) => {
   const all = words(clause);
+  const says = (/** @type {string} */ x) => !SMALL.has(x) && !NEGATIONS.includes(x) && !WHENEVER.has(root(x));
   return all.flatMap((w, i) => {
     if (!NEGATIONS.includes(w)) return [];
     const after = all.slice(i + 1);
-    const at = after.findIndex((x) => !SMALL.has(x) && !NEGATIONS.includes(x));
+    const at = after.findIndex(says);
     // "Do not use video" and "I do not want video" are about the video. "I do not want to work" is about the wanting.
-    const thing = (after[at] === 'use' || ASKING.has(root(after[at] ?? ''))) && after[at + 1] !== 'to' ? after.slice(at + 1).find((x) => !SMALL.has(x) && !NEGATIONS.includes(x)) : undefined;
-    return [root(number(thing ?? after[at] ?? 'it'))]; // "I can't go" is about nothing else, and still a "not"
+    const thing = (after[at] === 'use' || ASKING.has(root(after[at] ?? ''))) && after[at + 1] !== 'to' ? after.slice(at + 1).find(says) ?? after[at] : after[at];
+    // "The teacher was there, but the interpreter wasn't" is about who stands before it.
+    const who = all.slice(0, i).flatMap((x) => ((PRONOUNS[x] ?? THEM) !== THEM ? [PRONOUNS[x]] : says(x) ? [root(number(x))] : []));
+    return [{ about: thing ? root(number(thing)) : null, who, when: all.map(root).filter((x) => WHENEVER.has(x)) }];
   });
-}).sort();
+});
+/** "He can't come" may be "My son can't come". "My son can't come" is not "My wife can't come". */
+function sameNots(/** @type {ReturnType<typeof negated>} */ a, /** @type {ReturnType<typeof negated>} */ b) {
+  const meet = (/** @type {string[]} */ x, /** @type {string[]} */ y) => !x.length || !y.length || x.some((w) => y.includes(w));
+  const same = (/** @type {typeof a[0]} */ x, /** @type {typeof a[0]} */ y) => (x.about || y.about ? x.about === y.about : meet(x.who, y.who) && meet(x.when, y.when));
+  const left = [...b].sort((x, y) => y.who.length - x.who.length);
+  return a.length === b.length && [...a].sort((x, y) => y.who.length - x.who.length).every((x) => { const i = left.findIndex((y) => same(x, y)); return i >= 0 && left.splice(i, 1); });
+}
+
+const [GOING, COMING, BEING] = ['(go)', '(come)', '(be)'];
+const FORMS = new Map(Object.entries({ go: GOING, goes: GOING, going: GOING, went: GOING, gone: GOING, come: COMING, comes: COMING, coming: COMING, came: COMING, am: BEING, is: BEING, are: BEING, was: BEING, were: BEING, be: BEING, been: BEING }));
+const DONE_FORMS = new Set([...IRREGULAR.flatMap((row) => row.split(' ').slice(1)), 'went', 'gone', 'came', 'was', 'were', 'been']);
+const past = (/** @type {string} */ w) => DONE_FORMS.has(w) || (/[a-z]{2}ed$/.test(w) && !/^(?:need|feed|speed|seed|bleed|breed|indeed|hundred)$/.test(w));
+const WISHES = new Set([...ASKING, ...roots('hope should must ought')]);
+const COMES = new Set('will would can could may might shall please let'.split(' '));
+const PLACES = new Set('at in on for from with about of since by until till before after during near through into'.split(' '));
+const ITS = new Set('a an the my our your his her their this that these those some any'.split(' '));
+/** "I started to work" says nothing about later. */
+const GOES_ON = roots('start continue learn help use able manage like love');
+/** "I have a question" and "I want to ask a question" are the same. */
+const TO_ASK = roots('question problem request complaint idea suggestion favor');
+/**
+ * What is there, what has happened, what is still to come and what somebody only
+ * wants: "I have an interpreter" and "I need an interpreter" share every other word.
+ * @returns {Map<string, Set<'done' | 'has' | 'is' | 'will' | 'wish'>>}
+ */
+function states(/** @type {string} */ text) {
+  /** @type {Map<string, Set<'done' | 'has' | 'is' | 'will' | 'wish'>>} */
+  const found = new Map();
+  const whole = text.toLowerCase().replace(/’/g, "'").replace(/'ll\b/g, ' will').replace(/'ve\b/g, ' have').replace(/'m\b/g, ' am').replace(/'re\b/g, ' are').replace(/\b(he|she|it|that|there|who)'s\b/g, '$1 is').replace(/\bi'd\b/g, 'i would');
+  for (const clause of clauses(whole)) {
+    const all = words(clause);
+    /** @type {'' | 'not' | 'done' | 'has' | 'is' | 'will' | 'wish'} */
+    let mark = '';
+    let once = false; // "to" says something about the next word only
+    all.forEach((w, i) => {
+      const [before, next] = [all[i - 1] ?? '', all[i + 1] ?? ''];
+      const put = (/** @type {string} */ word, /** @type {typeof mark} */ state) => { if (state && state !== 'not') found.set(word, (found.get(word) ?? new Set()).add(state)); };
+      if (NEGATIONS.includes(w)) mark = 'not';
+      if (mark === 'not') return;
+      if (/^ha(?:ve|s|d)$/.test(w) && next === 'to') mark = w === 'had' ? '' : 'wish';
+      else if (WISHES.has(root(w))) mark = 'wish';
+      else if (/^(?:appl|look|search|wait|ask)/.test(w) && next === 'for') { put(root(w), mark || (past(w) ? 'done' : /ing$/.test(w) ? '' : 'is')); mark = 'wish'; }
+      else if (w === 'for' && mark === 'wish' && /^(?:appl|look|search|wait|ask)/.test(before)) return;
+      else if (COMES.has(w)) mark = mark || 'will';
+      else if (w === 'did') mark = 'done';
+      else if (w === 'to') {
+        if (ITS.has(next)) mark = '';
+        else if (!mark || mark === 'has' || mark === 'done') { mark = GOES_ON.has(root(before)) || (before !== 'going' && FORMS.has(before)) || before === 'had' ? '' : 'will'; once = true; }
+      } else if (PLACES.has(w)) mark = '';
+      else if (/^(?:have|has|own|owns)$/.test(w)) { if (!mark && !past(next) && all[i - 2] !== 'do') mark = 'has'; } else if (/^(?:got|received|had)$/.test(w)) mark = mark === 'will' || mark === 'wish' ? mark : 'done';
+      else if (FORMS.has(w)) {
+        const later = w === 'going' && !/^(?:was|were)$/.test(before);
+        put(String(FORMS.get(w)), mark || (later ? 'will' : past(w) ? 'done' : 'is'));
+      } else if (!SMALL.has(w)) {
+        const now = /^(?:am|is|are)$/.test(before);
+        put(root(w), mark || (past(w) ? (now ? '' : 'done') : /^(?:i|we|he|she|they|you)$/.test(before) ? 'is' : ''));
+        if (once) [mark, once] = ['', false];
+      }
+    });
+  }
+  return found;
+}
+const DONE = new Set(['done']);
+const LATER = new Set(['will', 'wish']);
+/** Done in one reading, still to come in the other. Or there in one, and only wanted in the other. */
+const early = (/** @type {Map<string, Set<string>>} */ a, /** @type {Map<string, Set<string>>} */ b) => [...a].some(([word, one]) => {
+  const two = b.get(word);
+  if (!two || [...one].some((s) => two.has(s))) return false;
+  const [x, y] = [[...one], [...two]];
+  return (x.every((s) => DONE.has(s)) && y.every((s) => LATER.has(s))) || (x.every((s) => s === 'has' || s === 'is') && y.every((s) => s === 'wish') && !TO_ASK.has(word));
+});
+/** "My sister can interpret" and "My sister needs an interpreter". */
+const interprets = (/** @type {string} */ text) => /\b(?:will|can|could|to|may) interpret\b/.test(spoken(text)) && !/\b(?:need|needs|want|wants|like|someone|somebody|please)\b/.test(spoken(text));
+
+/** Which way: "to school" and "from school", "from September" and "until September". */
+function ways(/** @type {string} */ text) {
+  const found = new Map();
+  for (const [, way, w] of spoken(text).matchAll(/\b(?<!\b(?:to|from) and )(to|into|until|till|from|since)\s+(?:(?:the|my|our|your|his|her|their|a|an|this|next|last)\s+)?([a-z]+)/g)) if (!SMALL.has(w)) found.set(root(w), found.has(root(w)) ? '' : /^(?:from|since)$/.test(way) ? 'from' : 'to');
+  return new Map([...found].filter(([, way]) => way));
+}
 
 /** One spelling for each detail, so "2 pm" and "2:00 p.m." are the same. */
 export const factKey = (/** @type {{ kind: string, text: string }} */ f) => level(f.text).toLowerCase()
@@ -237,7 +359,8 @@ export const factKey = (/** @type {{ kind: string, text: string }} */ f) => leve
   .replace(new RegExp(`^${DAY},?\\s+(?=(?:${MONTHS.join('|')})\\b)`), '') // the weekday only repeats what the date says
   .replace(/^((?:mon|tues|wednes|thurs|fri|satur|sun)day)s$/, 'every $1')
   .replace(/(\d+)(?:st|nd|rd|th)\b/g, '$1').replace(/:00\b/g, '').replace(/o['’]clock/, '').replace(/^(?:this|in the)\s/, '')
-  .replace(/^(\d+)[\s-]+(hour|minute|day|week|month|year|dollar|time)s?$/, '$1$2').replace(/^doctor\s/, 'dr').replace(/^professor\s/, 'prof').replace(/[.,\s/]/g, '');
+  .replace(/^an? (?=[a-z]+ ago$)/, '1 ').replace(/^(morning|afternoon|evening)s$/, '$1')
+  .replace(/^(\d+)[\s-]+(hour|minute|day|week|month|year|dollar|time)s?( ago)?$/, (_, n, unit, ago = '') => `${unit === 'week' ? n * 7 : unit === 'hour' ? n * 60 : n}${unit === 'week' ? 'day' : unit === 'hour' ? 'minute' : unit}${ago}`).replace(/^doctor\s/, 'dr').replace(/^professor\s/, 'prof').replace(/[.,\s/]/g, '');
 
 /** What stands right before a day or a time belongs to it: "after 2 pm" is not "at 2 pm". */
 function bound(/** @type {string} */ text, /** @type {{ kind: string, at: number }} */ f) {
@@ -245,11 +368,21 @@ function bound(/** @type {string} */ text, /** @type {{ kind: string, at: number
   if (f.kind !== 'date' && f.kind !== 'time') return '';
   if (/\b(?:before|by)\s+(?:the\s+)?$/i.test(before)) return 'before ';
   if (/\bafter\s+(?:the\s+)?$/i.test(before)) return 'after ';
-  return /(?:\b(?:until|till|to|through|thru)\s+|[\p{L}\d.]\s*[-–—]\s*)(?:the\s+)?$/iu.test(before) ? 'until ' : '';
+  // "From 2 to 4" ends at 4. "Move it to Tuesday" does not end there.
+  return /(?:\b(?:until|till|through|thru)\s+|(?:\bfrom\b[^.!?]*|day|\d|[ap]\.?m\.?|noon|midnight|tomorrow|today|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve))\s+to\s+|[\p{L}\d.]\s*[-–—]\s*)(?:the\s+)?$/iu.test(before) ? 'until ' : '';
 }
 
-/** @typedef {{ kind: string, key: string, day: string }} Detail */
-const detail = (/** @type {string} */ text) => (/** @type {{ kind: any, text: string, at: number }} */ f) => ({ kind: f.kind, key: bound(text, f) + factKey(f), day: f.text.match(DATED)?.[1].toLowerCase() ?? '' });
+/** "Up by 50 dollars" is not "up to 50 dollars", and "for five days" is not "in five days". */
+const NOT_BOTH = ['by to', 'for in', 'since on'];
+const CHANGE = /\b(?:broke|broken|started|began|stopped|went|got|quit|died|turned|failed|moved|lost|joined|came|left|changed|hurt|fell|cut|shut|closed|opened)\b/i;
+function way(/** @type {string} */ text, /** @type {{ kind: string, at: number }} */ f) {
+  const word = text.slice(0, f.at).match(/\b(by|to|for|in|since|on)\s+(?:about\s+|around\s+)?$/i)?.[1].toLowerCase() ?? '';
+  // "It broke on Sunday" and "It has been broken since Sunday" are the same.
+  return /^(?:since|on)$/.test(word) ? (f.kind === 'date' && (word === 'since' || (/\b(?:was|were)\b/i.test(text) && !CHANGE.test(text))) ? word : '') : f.kind === 'number' ? word : '';
+}
+
+/** @typedef {{ kind: string, key: string, day: string, way: string }} Detail */
+const detail = (/** @type {string} */ text) => (/** @type {{ kind: any, text: string, at: number }} */ f) => ({ kind: f.kind, key: bound(text, f) + factKey(f), day: f.text.match(DATED)?.[1].toLowerCase() ?? '', way: way(text, f) });
 /** What one reading may say and the other leave open: am or pm, the year, and what is counted. */
 const OPEN = { time: /[ap]m$/, date: /(?<=[a-z]\d{1,2})20\d\d$/, number: /(?:dollar|people|person|time)$/ };
 /** "At 2" and "2 pm" can both be true. "2 am" and "2 pm" cannot. */
@@ -257,7 +390,7 @@ function sameFact(/** @type {Detail} */ a, /** @type {Detail} */ b) {
   const open = OPEN[/** @type {keyof typeof OPEN} */ (a.kind)];
   return a.key === b.key || Boolean(open && a.kind === b.kind && open.test(a.key) !== open.test(b.key) && a.key.replace(open, '') === b.key.replace(open, ''));
 }
-const clash = (/** @type {Detail} */ a, /** @type {Detail} */ b) => Boolean(a.day && b.day && a.day !== b.day);
+const clash = (/** @type {Detail} */ a, /** @type {Detail} */ b) => Boolean(a.day && b.day && a.day !== b.day) || NOT_BOTH.includes(`${a.way} ${b.way}`) || NOT_BOTH.includes(`${b.way} ${a.way}`);
 
 /** The same details on both sides. "Monday at 2 and Tuesday at 4" is not "Monday at 4 and Tuesday at 2". */
 function sameAll(/** @type {Detail[]} */ a, /** @type {Detail[]} */ b) {
@@ -277,19 +410,25 @@ const differ = (/** @type {Map<string, string>} */ a, /** @type {Map<string, str
 /** Who does it, and to whom. "I should call him" and "He should call me" share every other word. */
 function people(/** @type {string} */ text) {
   const you = /(^|[.,!?]|\b(?:and|but|if|when|that|can|could|will|would|do|did|are|have|should|may))\s+you\b/g;
-  const t = ` ${spoken(text)} `;
+  // "Can you send somebody?", "Please send somebody" and "I want you to send somebody" ask for the same.
+  const t = ` ${spoken(text)} `.replace(/\b(?:can|could|will|would) you (?=(?:please )?[a-z]+)/g, ' ').replace(/\b(?:i|we) (?:(?:would|will) )?(?:want|need|like) (?:(?:you|someone|somebody) to|(?!to\b))/g, ' ');
   const others = t.replace(you, '$1 ');
   return [
     new Set([/\b(?:i|we)\b/.test(t) && 'me', /\b(?:he|she|they)\b/.test(t) && 'them', others !== t && t.search(you) >= 0 && 'you'].filter(Boolean)),
     new Set([/\b(?:me|us)\b/.test(others) && 'me', /\b(?:him|them)\b/.test(others) && 'them', /\byou\b/.test(others) && 'you'].filter(Boolean)),
   ];
 }
+const DOING = roots('call contact email write text help bring buy pay fix clean send drive pick carry sign interpret talk speak meet visit');
+/** Who shall do it: "I need to call the doctor" and "I need you to call the doctor". @returns {Map<string, string>} */
+const doers = (/** @type {string} */ text) => new Map([...spoken(text).matchAll(/\b(?:(i|we) (?:will |would |can |could |have to |must |should |am going to )*(?:(?:want|need|like|plan|hope) (?:(you|someone|somebody|him|her|them) )?to )?|(please|(?:can|could|will|would) you(?: please)?|you (?:can|could|should|must|have to|need to)) )([a-z]+)\b/g)].flatMap(([, me, asked, , verb]) => (DOING.has(root(verb)) && !past(verb) ? [/** @type {[string, string]} */ ([root(verb), me && !asked ? 'me' : 'other'])] : [])));
 const apart = (/** @type {Set<any>} */ a, /** @type {Set<any>} */ b) => a.size > 0 && b.size > 0 && ![...a].some((x) => b.has(x));
 const OWNER = { my: 'me', our: 'me', your: 'you', his: 'them', her: 'them', their: 'them' };
 /** Whose it is, for each thing: "my mother" and "her mother" are two people. */
 function owners(/** @type {string} */ text) {
   const all = words(text);
-  return new Map(all.flatMap((w, i) => (w in OWNER && all[i + 1] && !SMALL.has(all[i + 1]) ? [/** @type {[string, string]} */ ([root(all[i + 1]), OWNER[/** @type {keyof typeof OWNER} */ (w)]])] : [])));
+  // "My neighbor's cat broke the window" and "My cat broke the neighbor's window".
+  const others = [...text.toLowerCase().replace(/’/g, "'").matchAll(/\b(?!(?:today|tonight|tomorrow|yesterday|let|it|that|what|he|she|there|here|who|where|how|when|one)')([a-z]+?)(?:'s|s')\s+([a-z]+)\b/g)].filter(([, , thing]) => !SMALL.has(thing)).map(([, who, thing]) => /** @type {[string, string]} */ ([root(thing), root(who)]));
+  return new Map([...all.flatMap((w, i) => (w in OWNER && all[i + 1] && !SMALL.has(all[i + 1]) ? [/** @type {[string, string]} */ ([root(all[i + 1]), OWNER[/** @type {keyof typeof OWNER} */ (w)]])] : [])), ...others]);
 }
 
 /** "At night" may stand anywhere in a sentence. */
@@ -314,12 +453,14 @@ function crossed(/** @type {string} */ one, /** @type {string} */ two, /** @type
   const [about, too] = [a, b].map((list) => list.filter((c) => c.includes(THEM)).flat());
   const [every, all] = [a.flat(), b.flat()];
   const only = (/** @type {string[][]} */ list, /** @type {string} */ w) => list.flat().filter((x) => x === w).length === 1;
+  // "The kitchen tap" and "the tap in the kitchen": a place, or how something is, may stand on either side.
+  const moves = (/** @type {string} */ w) => !KINDS.has(w) && !STATES.has(w);
   return every.some((v) => {
     if (v[0] === '(' || !only(a, v) || !only(b, v)) return false;
     const [here, there] = [a, b].map((list) => /** @type {string[]} */ (list.find((c) => c.includes(v))));
     const [i, j] = [here.indexOf(v), there.indexOf(v)];
     const [left, right, before, after] = [here.slice(0, i), here.slice(i + 1), there.slice(0, j), there.slice(j + 1)];
-    const turned = !mutual.has(v) && left.some((w) => !right.includes(w) && after.includes(w) && !before.includes(w)) && right.some((w) => !left.includes(w) && before.includes(w));
+    const turned = !mutual.has(v) && left.some((w) => moves(w) && !right.includes(w) && after.includes(w) && !before.includes(w)) && right.some((w) => moves(w) && !left.includes(w) && before.includes(w));
     const [mine, theirs] = [here, there].map((c) => c.filter((w) => w !== v && w !== THEM));
     return turned || (!mine.some((w) => theirs.includes(w) || too.includes(w)) && !theirs.some((w) => about.includes(w)) && mine.some((w) => all.includes(w)) && theirs.some((w) => every.includes(w)));
   });
@@ -336,6 +477,7 @@ const added = (/** @type {string} */ text, /** @type {string[]} */ other) => tex
 
 /** Words that turn a sentence around, and what may stand in the other reading for them. */
 const TURNS = [[/\bor\b/i], [/\bonly\b/i], [/\boff\b/i, /\b(?:off|out|broken)\b/i], [/\bout\b/i, /\b(?:out|off|outside|away|from|broken)\b/i], [/\bboth\b/i, /\b(?:both|and|two|2|all)\b/i], [/\bdeaf\b/i], [/\bif\b/i, /\b(?:if|when|whenever)\b/i], [/\b(?:under|below|beneath|underneath)\b/i], [/\babove\b/i, /\b(?:above|over)\b/i], [/\bbehind\b/i], [/\boutside\b/i, /\b(?:outside|outdoors)\b/i],
+  [/\b(?:almost|nearly)\b/i, /\b(?:almost|nearly|about|around|close)\b/i], [/\b(?:hardly|barely|scarcely)\b/i, /\b(?:hardly|barely|scarcely|little|few|not)\b/i], [/\b(?:maybe|perhaps|possibly|might)\b/i, /\b(?:maybe|perhaps|possibly|might|may|could|if|think|sure)\b/i],
   [/\b(?:video|online|remote|virtual)\b/i, /\b(?:video|online|remote|virtual|zoom|internet|computer)\b/i]];
 const turned = (/** @type {string} */ a, /** @type {string} */ b) => TURNS.some(([word, other = word]) => word.test(spoken(a)) && !other.test(spoken(b)));
 
@@ -348,7 +490,7 @@ const turned = (/** @type {string} */ a, /** @type {string} */ b) => TURNS.some(
  */
 export function compare(first, second) {
   if (!second.trim()) return { agree: true, why: null };
-  const [one, two] = [level(first), level(second)];
+  const [one, two] = [inOrder(level(first)), inOrder(level(second))];
   if (flat(one) === flat(two)) return { agree: true, why: null };
 
   const [a, b] = [facts(one), facts(two)];
@@ -361,7 +503,7 @@ export function compare(first, second) {
 
   const [no, nor] = [negated(one), negated(two)];
   // "No, we have no pets" and "We have no pets" are the same. "No, he can" and "He can" are not.
-  if (no.join() !== nor.join() || (NO.test(one) !== NO.test(two) && !no.length)) return { agree: false, why: 'not' };
+  if (!sameNots(no, nor) || (NO.test(one) !== NO.test(two) && !no.length)) return { agree: false, why: 'not' };
 
   const [mine, theirs] = [rest(one, plain(a)), rest(two, plain(b))];
   const [x, y] = [content(mine), content(theirs)];
@@ -382,6 +524,10 @@ export function compare(first, second) {
   const [who, whom] = [people(one), people(two)];
   const others = [0, 1].some((i) => apart(who[i], whom[i])) || differ(owners(one), owners(two)) || crossed(mine, theirs, both) || crossed(theirs, mine, both);
 
-  const same = !others && !swapped && !lost && !works && (least > 0 || most === 0 || plain(a).length > 0);
+  const [now, then] = [states(one), states(two)];
+  const undone = early(now, then) || early(then, now) || (interprets(one) !== interprets(two) && [one, two].every((t) => /\binterpret/i.test(t)));
+  const elsewhere = differ(ways(one), ways(two)) || differ(doers(one), doers(two));
+
+  const same = !others && !undone && !elsewhere && !swapped && !lost && !works && (least > 0 || most === 0 || plain(a).length > 0);
   return same && !turned(one, two) && !turned(two, one) ? { agree: true, why: null } : { agree: false, why: 'meaning' };
 }
