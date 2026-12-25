@@ -43,7 +43,7 @@ Sign Here closes that loop. The English goes back into ASL before it counts.
 | All lines are busy, or the line drops | The recorded clip goes to `/sign/translations` instead, if it is shorter than a minute. If that fails too, you sign again or type |
 | You fix a word | `POST /feedback` with the correction, only if you agreed to share it |
 
-One model in the app is not Sign-Speak's. To decide whether two readings say the same, the server gives the question and both sentences to Llama 3.3 70B on Cloudflare Workers AI, or to Mistral Small 3.1 if that one is busy. The answer is one word: same or different. If neither can be reached, the rules in `check.js` decide, and they ask more often.
+One model in the app is not Sign-Speak's. To decide whether two readings say the same, the server gives the question and both sentences to Llama 3.3 70B on Cloudflare Workers AI, or to Mistral Small 3.1 if that one is busy. The answer is one word: same or different. "He" and "she" become "they" before that, because ASL signs both the same way. If neither model can be reached, the rules in `check.js` decide, and they ask more often.
 
 `discourse_management` is on by default and may shorten long text to keep up with speech. Here it is off, because a shortened sign-back could hide exactly the mistakes it is meant to show.
 

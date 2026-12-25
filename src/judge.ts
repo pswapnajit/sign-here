@@ -17,7 +17,9 @@ const MODELS = ['@cf/meta/llama-3.3-70b-instruct-fp8-fast', '@cf/mistralai/mistr
 interface Said { response?: unknown; choices?: { message?: { content?: unknown } }[] }
 export interface Judge { run(model: string, input: object): Promise<unknown> }
 
-const line = (text: string) => text.replace(/\s+/g, ' ');
+/** ASL signs "he" and "she" the same way, so a different one is no other answer. The page points at that word anyway. */
+const line = (text: string) => text.replace(/\s+/g, ' ')
+  .replace(/\bs?he\b/gi, 'they').replace(/\b(?:him|his|hers?)\b/gi, 'them').replace(/\b(?:him|her)self\b/gi, 'themself');
 
 /** True, false, or null if there was no clear answer. */
 export async function sameMeaning(ai: Judge | undefined, ask: string, a: string, b: string): Promise<boolean | null> {

@@ -417,8 +417,11 @@ test('a language model only says whether two readings mean the same', async () =
   assert.match(put[0].input.messages[0].content, /Answer with one word: same or different\.$/);
   assert.equal(put[0].input.messages[1].content, 'Question: What is broken?\nA: The sink.\nB: My sink is broken.');
   assert.deepEqual(await ask(model('different')), { same: false });
+  // ASL does not show "he" or "she", so the model does not see which one the English picked.
+  await ask(model('same'), { a: 'My neighbor. She has her key with her.', b: 'The neighbor, he has his key with him.' });
+  assert.equal(put.at(-1)!.input.messages[1].content, 'A: My neighbor. they has them key with them.\nB: The neighbor, they has them key with them.');
   assert.deepEqual(await ask(model(new Error('no capacity'), 'different')), { same: false }, 'another model helps out');
-  assert.notEqual(put[2].model, put[3].model);
+  assert.notEqual(put.at(-2)!.model, put.at(-1)!.model);
   for (const odd of ['Not the same.', '', 'I cannot say.']) assert.deepEqual(await ask(model(odd, odd)), { same: null }, odd);
   assert.deepEqual(await ask(model(new Error('no'), new Error('no'))), { same: null });
 
