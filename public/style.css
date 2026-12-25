@@ -35,6 +35,7 @@ button, .big { font: inherit; color: inherit; cursor: pointer; }
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
 .stage-box :focus-visible, .log :focus-visible { outline-color: #fff; }
 .cue:focus-visible { outline: none; } /* focus rests here when a button goes away; nothing to press */
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .skip { position: absolute; left: -9999px; }
 .skip:focus { left: 16px; top: 12px; background: var(--paper); padding: 8px 14px; z-index: 20; }
 
@@ -140,13 +141,19 @@ button, .big { font: inherit; color: inherit; cursor: pointer; }
 .pane .who { position: absolute; left: 10px; top: 10px; background: rgb(10 26 38 / 0.82); color: #fff; font-size: 14px; font-weight: 600; padding: 3px 10px; border-radius: 6px; }
 .stage[data-look="avatar"] .avatar, .stage[data-look="me"] .me { inset: 0; width: 100%; height: 100%; z-index: 1; }
 .stage[data-look="avatar"] .me, .stage[data-look="me"] .avatar { inset: auto auto 14px 14px; width: var(--small, 27%); height: var(--small, 27%); z-index: 2; border-radius: 8px; box-shadow: 0 0 0 3px var(--paper); }
-.stage[data-look="avatar"] .me .who, .stage[data-look="me"] .avatar .who { font-size: 12px; line-height: 1.2; padding: 2px 6px; left: 5px; right: auto; top: auto; bottom: 5px; }
+/* Hands are low in the picture, so the name of the small one is at its top. */
+.stage[data-look="avatar"] .me .who, .stage[data-look="me"] .avatar .who { font-size: 12px; line-height: 1.2; padding: 2px 6px; left: 5px; top: 5px; }
+/* A little larger while their own signing runs in it, so that both can be read. */
+.stage-box:has(#mine-clip:not([hidden])) :is(.me, .avatar, .swap) { --small: 34%; }
 .stage[data-mode="type"] .me { display: none; }
 .me #me { transform: scaleX(-1); }
 .stage[data-mode="sample"] .me #me { transform: none; }
 /* It lies on the small video, so all of that video can be pressed. */
 .swap { position: absolute; left: 14px; bottom: 14px; width: var(--small, 27%); height: var(--small, 27%); z-index: 3; border: 0; border-radius: 8px; background: none; }
-.swap svg { position: absolute; right: 4px; top: 4px; width: 26px; height: 26px; padding: 4px; border-radius: 6px; background: rgb(10 26 38 / 0.82); color: #fff; }
+.swap svg { position: absolute; right: 4px; bottom: 4px; width: 26px; height: 26px; padding: 4px; border-radius: 6px; background: rgb(10 26 38 / 0.82); color: #fff; }
+.hold { position: absolute; right: 10px; top: 10px; z-index: 4; display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 4px 14px 4px 10px; border: 0; border-radius: 6px; background: rgb(10 26 38 / 0.82); color: #fff; font-size: 15px; font-weight: 700; }
+.hold:hover { background: #0a1a26; }
+.hold svg { width: 18px; height: 18px; }
 .frame-guide { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; fill: none; stroke: #fff; stroke-width: 3; stroke-dasharray: 8 9; transition: opacity 0.2s; }
 .stage[data-look="me"][data-phase="listen"][data-mode="camera"] .frame-guide { opacity: 0.75; }
 /* Whose turn is it? Dashed means your turn. Solid, with a dot, means it is reading you.
@@ -160,6 +167,7 @@ button, .big { font: inherit; color: inherit; cursor: pointer; }
 .cue { font-size: clamp(1.4rem, 2.2vw, 1.8rem); font-weight: 800; letter-spacing: -0.01em; line-height: 1.15; min-height: 1.2em; }
 .caption { font-size: clamp(1.15rem, 1.6vw, 1.35rem); color: var(--ink); min-height: 1.5em; }
 .caption.english { font-family: var(--type); font-size: clamp(1.2rem, 1.8vw, 1.5rem); line-height: 1.35; }
+.live-words { display: none; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-weight: 600; font-size: 1rem; }
 .chips:empty, .keys:empty { display: none; }
 .chip { background: var(--flag); border-radius: 6px; padding: 3px 12px; font: 700 1.1rem var(--type); }
@@ -175,6 +183,8 @@ button, .big { font: inherit; color: inherit; cursor: pointer; }
 .actions { display: flex; flex-wrap: wrap; gap: 12px; }
 .actions .big { flex: 1 1 150px; padding-inline: 14px; }
 .actions .big.wide { flex-basis: 100%; }
+/* Four short ones fit in one row. */
+.stage[data-phase="confirm"] .actions .big:not(.wide) { flex-basis: auto; padding-inline: 10px; }
 .stage[data-phase="change"] .actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
 .keys { font-size: 15px; color: var(--ink-2); }
 kbd { font: 700 14px var(--type); border: 1.5px solid var(--ink-2); border-radius: 4px; padding: 1px 6px; background: var(--paper); }
@@ -252,6 +262,8 @@ kbd { font: 700 14px var(--type); border: 1.5px solid var(--ink-2); border-radiu
   .home, .work, .copies { grid-template-columns: minmax(0, 1fr); }
   .stage { position: static; }
   .stage .stage-box { width: min(100%, max(300px, (100dvh - 420px) * 4 / 3)); }
+  /* The letter is below the screen, so the words also turn up here while they are being read. */
+  .stage[data-phase="signing"] .live-words { display: block; min-height: 2.7em; font: 400 1.12rem/1.35 var(--type); color: var(--pencil); }
 }
 @media (max-width: 560px) {
   .top .quiet { padding: 6px 9px; font-size: 14px; }
@@ -259,14 +271,14 @@ kbd { font: 700 14px var(--type); border: 1.5px solid var(--ink-2); border-radiu
   .quiet .short { display: inline; }
   .top { gap: 10px; }
   .card .flag { display: none; }
-  .actions .big { flex-basis: 100%; }
-  /* A little larger while their own signing runs in it. */
-  .stage-box:has(#mine-clip:not([hidden])) :is(.me, .avatar, .swap) { --small: 34%; }
+  /* Two short buttons share a row. A longer one gets its own. */
+  .actions .big, .stage[data-phase="confirm"] .actions .big:not(.wide) { flex-basis: 40%; }
+  .stage:not([data-phase="change"]) .actions .big:not(.wide) { white-space: nowrap; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 @media print {
   body { background: #fff; }
-  .top, .send, .done-head, .log, .edit { display: none !important; }
+  .top, .send, .done-head, .form-head, .log, .edit { display: none !important; }
   .copies { display: block; }
   .paper.theirs { background: #fff; box-shadow: none; padding: 0; }
 }

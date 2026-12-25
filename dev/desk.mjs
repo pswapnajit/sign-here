@@ -13,6 +13,8 @@ export function localDesk(Desk, env) {
   local.desk = new Desk({ storage: { sql: { exec }, setAlarm: async (at) => { local.alarm = at; }, getAlarm: async () => local.alarm } }, env);
   /** What Cloudflare does when the time has come. */
   local.ring = () => { local.alarm = null; return local.desk.alarm(); };
+  /** For the tests: how many rows a table has. */
+  local.count = (table) => Number(db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n);
   local.namespace = { idFromName: (name) => name, get: () => ({ fetch: (url, init) => local.desk.fetch(new Request(url, init)) }) };
   return local;
 }

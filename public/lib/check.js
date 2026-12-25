@@ -23,15 +23,23 @@ const RULES = [
   { kind: 'number', re: new RegExp(`\\b${NUM}(?:st|nd|rd|th)?\\b`, 'gi') },
 ];
 
+/** Small words that carry no detail of their own. */
+const SMALL = new Set(("a an the and or but to of in on at for with is am are was were be been being it its this that these those there here i me my mine we us our you your he him his she her they them their do does did have has had "
+  + 'will would can could should may might so as by from about just please very really also too then all any some much many more lot lots who whom which because if when while able get gets got go goes going come comes coming came '
+  + 'up out onto into over off someone somebody something thank thanks okay ok').split(' '));
+/** Other words that open a sentence, so their capital letter does not make them a name. */
+const OPENERS = new Set(('since after before until every each both either neither only maybe sometimes usually yes no not now next last today tomorrow what where why how whose hello hi dear '
+  + 'ask call tell contact meet send see same nobody everyone everybody anybody anyone most many other another one two three').split(' '));
 const NOT_NAMES = new Set(('i i\'m i\'ve i\'ll i\'d asl english deaf american sign language god christmas thanksgiving easter usa us '
   + 'monday tuesday wednesday thursday friday saturday sunday january february march april may june july august september october november december').split(' '));
 
 /**
  * Days, times, numbers and names: the details that are costly to get wrong.
  * @param {string} text
+ * @param {boolean} [named] the question asked for a name. Then a single first word can be one, too.
  * @returns {{ kind: 'date' | 'time' | 'number' | 'name', text: string, at: number }[]}
  */
-export function facts(text) {
+export function facts(text, named = false) {
   /** @type {{ kind: any, text: string, at: number }[]} */
   const found = [];
   const taken = (/** @type {number} */ a, /** @type {number} */ b) => found.some((f) => a < f.at + f.text.length && b > f.at);
@@ -43,14 +51,31 @@ export function facts(text) {
       if (!taken(at, at + raw.length)) found.push({ kind, text: raw.trim(), at });
     }
   }
-  for (const m of text.matchAll(/(?<![.!?]\s)(?<!^)\b[A-Z][a-zA-Z'’]+(?:\s+[A-Z][a-zA-Z'’]+)*/g)) {
-    const words = m[0].split(/\s+/).filter((w) => !NOT_NAMES.has(w.toLowerCase()));
-    if (!words.length) continue;
-    const name = words.join(' ');
-    const at = text.indexOf(name, m.index);
-    if (at >= 0 && !taken(at, at + name.length)) found.push({ kind: 'name', text: name, at });
-  }
+  for (const n of names(text, named)) if (!taken(n.at, n.at + n.text.length)) found.push({ kind: 'name', ...n });
   return found.sort((a, b) => a.at - b.at);
+}
+
+/** Words with a capital letter that belong together, such as "Dana Brooks". Every first word has one, so alone it says little. */
+function names(/** @type {string} */ text, /** @type {boolean} */ named) {
+  const found = [];
+  for (const run of text.matchAll(/(?<![\p{L}\p{N}])\p{Lu}[\p{L}'’-]+(?:\s+\p{Lu}[\p{L}'’-]+)*/gu)) {
+    const opens = /(?:^|[.!?])\s*$/.test(text.slice(0, run.index));
+    /** @type {{ text: string, at: number }[]} */
+    let name = [];
+    const close = () => {
+      const [first, last] = [name[0], name[name.length - 1]];
+      if (first && (name.length > 1 || named || !(opens && first.at === run.index))) found.push({ text: text.slice(first.at, last.at + last.text.length), at: first.at });
+      name = [];
+    };
+    for (const w of run[0].matchAll(/\S+/g)) {
+      const [at, word] = [run.index + w.index, w[0].toLowerCase()];
+      const first = opens && at === run.index;
+      if (NOT_NAMES.has(word) || (first && (SMALL.has(word) || OPENERS.has(word)))) close();
+      else name.push({ text: w[0], at });
+    }
+    close();
+  }
+  return found;
 }
 
 /** @param {string} text @param {'when' | undefined} needs @returns {string | null} what looks missing */
@@ -90,10 +115,22 @@ export function choice(/** @type {string} */ text) {
   return null;
 }
 
-const SMALL = new Set("a an the and or but to of in on at for with is am are was were be been being it its it's this that there i me my we our you your he she they them their do does did have has had will would can could so as by from about just please".split(' '));
-
 const number = (/** @type {string} */ w) => (w in NUMBER_WORDS ? String(NUMBER_WORDS[/** @type {keyof typeof NUMBER_WORDS} */ (w)]) : w);
-const stem = (/** @type {string} */ w) => w.replace(/(?:ing|ed|es|s)$/, '');
+/** Only for comparing. "Classes" and "class", or "leaking" and "leaks", end up the same. */
+function stem(/** @type {string} */ w) {
+  while (w.length > 3 && /(?:ing|ed|es|s|e)$/.test(w)) w = w.replace(/(?:ing|ed|es|s|e)$/, '');
+  return w;
+}
+/** Two models may pick another word for the same sign. These pairs do not change what was said. */
+const SAME = new Map(['start begin began begun', 'every each', 'problem trouble issue', 'break broke broken', 'class course lesson', 'repair fix', 'teacher instructor professor',
+  'interpreter interpret interpretation', 'mother mom', 'father dad', 'child children kid', 'doctor physician', 'large big', 'small little', 'sick ill', 'person people']
+  .flatMap((row) => { const [first, ...rest] = row.split(' ').map(stem); return rest.map((w) => /** @type {[string, string]} */ ([w, first])); }));
+const root = (/** @type {string} */ w) => SAME.get(stem(w)) ?? stem(w);
+/** To want, to need and to like something: on a form all of them ask for it. */
+const ASKING = new Set(['want', 'need', 'like', 'prefer', 'wish'].map(stem));
+const NEGATIONS = ['not', 'no', 'never', 'without', 'cannot'];
+/** Lower case, and every "n't" written out. */
+const spoken = (/** @type {string} */ text) => text.toLowerCase().replace(/’/g, "'").replace(/\bcan't\b/g, 'can not').replace(/\bwon't\b/g, 'will not').replace(/n't\b/g, ' not').replace(/'(?:s|re|ve|ll|d|m)\b/g, ' ');
 /** "room 2 1 4" is how a finger-spelled number can come back. */
 const joined = (/** @type {string} */ text) => text.replace(/\b\d(?: \d)+\b/g, (m) => m.replace(/ /g, ''));
 
@@ -101,18 +138,17 @@ const joined = (/** @type {string} */ text) => text.replace(/\b\d(?: \d)+\b/g, (
 function content(/** @type {string} */ text, /** @type {{ text: string, at: number }[]} */ details) {
   let rest = text;
   for (const f of [...details].reverse()) rest = `${rest.slice(0, f.at)} ${rest.slice(f.at + f.text.length)}`;
-  return new Set(rest.toLowerCase().replace(/[^a-z0-9: ]+/g, ' ').split(/\s+/).map(number).filter((w) => w && !SMALL.has(w)).map(stem));
+  return new Set(spoken(rest).replace(/\b(?:instead of|rather than)\b/g, ' ').replace(/[^a-z0-9: ]+/g, ' ').split(/\s+/).map(number)
+    .filter((w) => w && !SMALL.has(w) && !NEGATIONS.includes(w)).map(root).filter((w) => !ASKING.has(w)));
 }
 
 /** The word each "not" is about. "In person, not on video" and "on video, not in person" share every word. */
 function negated(/** @type {string} */ text) {
-  const words = text.toLowerCase().replace(/’/g, "'").replace(/\bcan't\b/g, 'can not').replace(/\bwon't\b/g, 'will not').replace(/n't\b/g, ' not').replace(/\b(?:instead of|rather than)\b/g, 'not')
-    .replace(/[^a-z0-9' ]+/g, ' ').split(/\s+/).filter(Boolean);
+  const words = spoken(text).replace(/\b(?:instead of|rather than)\b/g, 'not').replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(Boolean);
   const found = new Set();
   words.forEach((w, i) => {
-    if (!['not', 'no', 'never', 'without', 'cannot'].includes(w)) return;
-    const about = words.slice(i + 1).find((x) => !SMALL.has(x));
-    if (about) found.add(stem(number(about)));
+    if (!NEGATIONS.includes(w)) return;
+    found.add(root(number(words.slice(i + 1).find((x) => !SMALL.has(x)) ?? ''))); // "I can't go" is about nothing else, and still a "not"
   });
   return found;
 }
@@ -136,7 +172,8 @@ const sameAll = (/** @type {string[]} */ a, /** @type {string[]} */ b) => a.ever
 
 /**
  * Two models read the same signing. Do they agree? This only decides whether
- * to ask the signer, so when in doubt it says no.
+ * to ask the signer, so when in doubt it says no. One word in place of another,
+ * such as "sink" and "heater", is what a wrong reading looks like.
  * @param {string} first @param {string} second
  * @returns {{ agree: boolean, why: 'details' | 'not' | 'meaning' | null }}
  */
@@ -153,8 +190,10 @@ export function compare(first, second) {
   if (no.size !== nor.size || [...no].some((w) => !nor.has(w))) return { agree: false, why: 'not' };
   const plain = (/** @type {typeof a} */ list) => list.filter((f) => f.kind !== 'name');
   const [x, y] = [content(one, plain(a)), content(two, plain(b))];
-  const least = Math.min(x.size, y.size);
+  const [least, most] = [Math.min(x.size, y.size), Math.max(x.size, y.size)];
   const shared = [...x].filter((w) => y.has(w)).length;
-  const same = least ? shared / least >= 0.5 : x.size === y.size || plain(a).length > 0;
-  return same ? { agree: true, why: null } : { agree: false, why: 'meaning' };
+  const swapped = x.size - shared === 1 && y.size - shared === 1;
+  const lost = most - least > 2 && least / most < 0.5; // one of them has left out more than half
+  const same = least ? !swapped && !lost && shared / least > 0.75 : most === 0 || plain(a).length > 0;
+  return same && /\bor\b/i.test(one) === /\bor\b/i.test(two) ? { agree: true, why: null } : { agree: false, why: 'meaning' };
 }

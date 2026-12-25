@@ -273,16 +273,43 @@ test('events that name our request are ours, and any other is not', async () => 
   assert.deepEqual([told, done], [['It is on Tuesday.'], true]);
 });
 
+test('a last short sentence is waited for, even if nearly all of the text is over', async () => {
+  const { call, ch } = await live();
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const told = [];
+  let done;
+  call.sign('The interpreter for my biology class at the college never came last Tuesday. Help.', (t) => told.push(t)).then((ok) => { done = ok; });
+  const one = (/** @type {string} */ id, /** @type {string} */ text) => { ch.server({ type: 'slg.render.started', item_id: id, text }); ch.server({ type: 'slg.render.done', item_id: id, status: 'completed' }); };
+  one('a', 'The interpreter for my biology class at the college never came last Tuesday.');
+  await tick();
+  assert.equal(done, undefined, 'not yet');
+  mock.timers.tick(1_000);
+  one('b', 'Help.');
+  await tick();
+  assert.deepEqual([done, told.length], [true, 2]);
+  mock.timers.reset();
+});
+
+test('a call whose answer got lost on the way is hung up', async () => {
+  const d = dial(() => { throw new TypeError('Failed to fetch'); });
+  await assert.rejects(d.opening, /Failed to fetch/);
+  assert.deepEqual(d.http.map((h) => h.method), ['POST', 'DELETE']);
+  assert.deepEqual([d.call.state, peer.closed], ['closed', true]);
+});
+
 test('numbers written another way still count as the whole text', async () => {
   const { call, ch } = await live();
+  mock.timers.enable({ apis: ['setTimeout'] });
   let done;
   call.sign('It is at 2:30 pm. The room is 214.').then((ok) => { done = ok; });
   for (const [i, t] of ['It is at two thirty p m.', 'The room is two one four.'].entries()) {
     ch.server({ type: 'slg.render.started', item_id: `n${i}`, text: t });
     ch.server({ type: 'slg.render.done', item_id: `n${i}`, status: 'completed' });
   }
+  mock.timers.tick(1_501);
   await tick();
   assert.equal(done, true);
+  mock.timers.reset();
 });
 
 test('an avatar that stops halfway, or never starts, has not shown the text', async () => {

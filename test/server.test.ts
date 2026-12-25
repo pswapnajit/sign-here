@@ -20,15 +20,23 @@ function setup(reply: (sent: Sent) => Response = signSpeak(), limits: Partial<En
   const vars = { SIGN_SPEAK_API_KEY: KEY, CALLS_PER_VISITOR: '9', CALLS_PER_DAY: '9', CALL_MINUTES: '10', CALL_MINUTES_PER_DAY: '100', CALL_MINUTES_PER_VISITOR: '100', READS_PER_VISITOR: '9', READS_PER_DAY: '9', ...limits };
   const local = localDesk(Desk, vars);
   const env = { ...vars, DESK: local.namespace, ASSETS: { fetch: async (u: URL | Request) => new Response(`asset ${new URL(u instanceof Request ? u.url : u).pathname}`) } } as unknown as Env;
-  const later: Promise<unknown>[] = [];
   const go = async (path: string, init: RequestInit & { ip?: string } = {}) => {
+    const later: Promise<unknown>[] = [];
     const res = await (worker.fetch!(
       new Request(`${SITE}${path}`, { ...init, headers: { 'cf-connecting-ip': init.ip ?? '1.1.1.1', origin: SITE, ...(init.headers as object) } }) as never,
       env, { waitUntil: (p: Promise<unknown>) => later.push(p) } as never) as Promise<Response>);
     await Promise.all(later);
     return res;
   };
-  return { go, sent, local, post: (path: string, body: unknown = {}, ip?: string) => go(path, { method: 'POST', body: JSON.stringify(body), ip }) };
+  /** A visitor who closes the page: nobody waits for the answer, and only what was handed to the runtime goes on. */
+  const leave = async (path: string, init: RequestInit) => {
+    const mine: Promise<unknown>[] = [];
+    (worker.fetch!(new Request(`${SITE}${path}`, { ...init, headers: { 'cf-connecting-ip': '1.1.1.1', origin: SITE, ...(init.headers as object) } }) as never,
+      env, { waitUntil: (p: Promise<unknown>) => mine.push(p) } as never) as Promise<Response>).catch(() => {});
+    assert.ok(mine.length, 'the work is handed over before the first wait');
+    for (let i = 0; i < mine.length; i++) await mine[i];
+  };
+  return { go, leave, sent, local, post: (path: string, body: unknown = {}, ip?: string) => go(path, { method: 'POST', body: JSON.stringify(body), ip }) };
 }
 
 /** Sign-Speak's side, as the docs describe it. */
@@ -224,6 +232,60 @@ test('a hang-up that did not reach Sign-Speak is tried again', async () => {
   mock.timers.reset();
 });
 
+test('closing the page still hangs up, and still deletes the clip', async () => {
+  mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 28, 12) });
+  const { leave, post, go, sent, local } = setup();
+  const { call } = (await (await post('/api/call')).json()) as { call: string };
+  await go(`/api/call/${call}`, { method: 'POST', body: 'offer' });
+  await leave(`/api/call/${call}`, { method: 'DELETE' });
+  assert.deepEqual([sent.at(-1)!.method, sent.at(-1)!.url], ['DELETE', 'https://api.sign-speak.com/v1/realtime/calls/call_1']);
+  await leave('/api/read', clip());
+  mock.timers.tick(10 * 60_000 + 1);
+  await local.ring();
+  assert.deepEqual([sent.at(-1)!.method, sent.at(-1)!.url], ['DELETE', 'https://api.sign-speak.com/v1/files/file_abcd1234']);
+  mock.timers.reset();
+});
+
+test('a call that was left before it was placed is hung up, even if that takes two tries', async () => {
+  mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 28, 12) });
+  let down = true;
+  let place = () => {};
+  const waiting = new Promise<void>((r) => { place = r; });
+  const { go, post, sent, local } = setup(signSpeak({ 'DELETE /realtime/calls': () => new Response(null, { status: down ? 503 : 204 }) }));
+  const quick = globalThis.fetch;
+  globalThis.fetch = (async (url: string, init: RequestInit) => { if (String(url).endsWith('/realtime/calls')) await waiting; return quick(url, init); }) as typeof fetch;
+  const { call } = (await (await post('/api/call')).json()) as { call: string };
+  const placing = go(`/api/call/${call}`, { method: 'POST', body: 'offer' });
+  await new Promise((r) => setImmediate(r));
+  await go(`/api/call/${call}`, { method: 'DELETE' }); // they left while Sign-Speak was still answering
+  place();
+  assert.equal((await placing).status, 410);
+  const hangups = () => sent.filter((s) => s.method === 'DELETE').length;
+  assert.equal(hangups(), 1);
+  down = false;
+  mock.timers.tick(15_001);
+  await local.ring();
+  assert.equal(hangups(), 2);
+  mock.timers.tick(15_001);
+  await local.ring();
+  assert.equal(hangups(), 2, 'and then it is over');
+  mock.timers.reset();
+});
+
+test('who called is forgotten the next day', async () => {
+  mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 28, 12) });
+  const { go, post, local } = setup();
+  const { call } = (await (await post('/api/call')).json()) as { call: string };
+  await go(`/api/call/${call}`, { method: 'POST', body: 'offer' });
+  await go(`/api/call/${call}`, { method: 'DELETE' });
+  await post('/api/call'); // a ticket that nobody used
+  assert.equal(local.count('calls'), 2);
+  mock.timers.tick(12 * 60 * 60_000 + 1);
+  await local.ring();
+  assert.deepEqual([local.count('calls'), local.count('uses')], [0, 0]);
+  mock.timers.reset();
+});
+
 test('another site, or a script without a site, cannot spend the key', async () => {
   const { go, sent } = setup();
   assert.equal((await go('/api/call', { method: 'POST', headers: { origin: 'https://evil.test' } })).status, 403);
@@ -307,6 +369,16 @@ test('reply link: only the signer can read the replies', async () => {
   const mine = (await (await go(`/api/letters/${made.id}?key=${made.key}`)).json()) as { replies: Record<string, unknown>[] };
   assert.deepEqual([mine.replies[0].text, mine.replies[0].booked, mine.replies[0].by], ['Booked with Acme.', 'booked', 'Front desk']);
   assert.equal((await go('/api/letters/doesnotexist')).status, 404);
+});
+
+test('a corrected name reaches the office, but only from the one who holds the key', async () => {
+  const { go, post } = setup();
+  const made = (await (await post('/api/letters', { form: 'SH-1', from: 'Maya Ortz' })).json()) as { id: string; key: string };
+  const name = async () => ((await (await go(`/api/letters/${made.id}`)).json()) as { from: string }).from;
+  for (const key of ['', 'wrong', undefined]) await post(`/api/letters/${made.id}`, { key, from: 'Somebody else' });
+  assert.equal(await name(), 'Maya Ortz');
+  assert.equal((await post(`/api/letters/${made.id}`, { key: made.key, from: 'Maya Ortiz' })).status, 200);
+  assert.equal(await name(), 'Maya Ortiz');
 });
 
 test('two replies at the same moment are both kept, and ten are enough', async () => {

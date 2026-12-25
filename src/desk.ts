@@ -38,7 +38,7 @@ export class Desk {
     const jobs: Record<string, (b: any) => unknown> = {
       spend: (b) => this.spend(b), refund: (b) => this.refund(b),
       hold: (b) => this.hold(b), take: (b) => this.take(b), placed: (b) => this.placed(b), where: (b) => this.where(b), ended: (b) => this.ended(b), retry: (b) => this.retry(b),
-      keep: (b) => this.keep(b), toss: (b) => this.toss(b), letter: (b) => this.letter(b), read: (b) => this.read(b), reply: (b) => this.reply(b),
+      keep: (b) => this.keep(b), toss: (b) => this.toss(b), letter: (b) => this.letter(b), rename: (b) => this.rename(b), read: (b) => this.read(b), reply: (b) => this.reply(b),
     };
     if (!Object.hasOwn(jobs, job)) return new Response(null, { status: 404 });
     return Response.json((await jobs[job](body)) ?? null);
@@ -135,6 +135,10 @@ export class Desk {
     await this.#wake();
   }
 
+  rename({ id, key, from }: { id: string; key: string; from: string }) {
+    this.#all('UPDATE letters SET sender = ? WHERE id = ? AND key = ?', from, id, key);
+  }
+
   /** The replies are only for the one who holds the key. */
   read({ id, key }: { id: string; key: string | null }): Letter | null {
     const [l] = this.#all('SELECT * FROM letters WHERE id = ? AND at > ?', id, Date.now() - MONTH);
@@ -176,6 +180,7 @@ export class Desk {
     for (const { id } of this.#all('SELECT id FROM clips WHERE at <= ?', now - CLIP_MS)) await this.toss({ id });
     this.#all('DELETE FROM clips WHERE at < ?', now - DAY);
     this.#all('DELETE FROM uses WHERE day < ?', midnight());
+    this.#all('DELETE FROM calls WHERE made < ? AND (started IS NULL OR ended IS NOT NULL)', midnight());
     this.#all('DELETE FROM replies WHERE letter IN (SELECT id FROM letters WHERE at <= ?)', now - MONTH);
     this.#all('DELETE FROM letters WHERE at <= ?', now - MONTH);
     await this.#wake();

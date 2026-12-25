@@ -114,7 +114,7 @@ async function fields(req: Request) {
 function hintFor(asked: Record<string, unknown>) {
   const letter = LETTERS.find((l) => l.id === asked.letter);
   const q = letter?.questions.find((x) => x.id === asked.q);
-  return q ? `${q.hint} The question was: ${q.ask}` : clean(asked.ask, 200) || undefined;
+  return q ? `${q.hint} The question was: ${q.ask}` : clean(asked.ask, 240) || undefined;
 }
 
 /** Streams the clip straight through to Sign-Speak. It is never held or stored here. */
@@ -140,6 +140,12 @@ async function upload(env: Env, clip: ReadableStream, size: number, type: string
   } as RequestInit);
   await passing;
   return res;
+}
+
+/** Hangs up a call. If Sign-Speak does not take it now, the desk tries again. */
+async function hangUp(env: Env, call: string, address: string) {
+  const res = await speak(env.SIGN_SPEAK_API_KEY, address, { method: 'DELETE' }).catch(() => null);
+  if (!res?.ok && res?.status !== 404) await desk(env, 'retry', { id: call });
 }
 
 /* ---------- the routes ---------- */
@@ -186,18 +192,15 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       return refused(res);
     }
     if (!(await desk<boolean>(env, 'placed', { id: call, url: address }))) {
-      await speak(key, address, { method: 'DELETE' });
+      await hangUp(env, call, address);
       return problem(410, 'hung_up', 'This call was already hung up.');
     }
     return new Response(await res.text(), { status: 201, headers: { 'content-type': 'application/sdp', 'cache-control': 'no-store' } });
   }
   if (call && (method === 'PATCH' || method === 'DELETE')) {
     const address = await desk<string | null>(env, method === 'PATCH' ? 'where' : 'ended', { id: call });
-    if (address) {
-      const res = await speak(key, address, method === 'DELETE' ? { method }
-        : { method, headers: { 'content-type': 'application/trickle-ice-sdpfrag' }, body: (await req.text()).slice(0, 20_000) }).catch(() => null);
-      if (method === 'DELETE' && !res?.ok && res?.status !== 404) await desk(env, 'retry', { id: call });
-    }
+    if (address && method === 'DELETE') await hangUp(env, call, address);
+    else if (address) await speak(key, address, { method, headers: { 'content-type': 'application/trickle-ice-sdpfrag' }, body: (await req.text()).slice(0, 20_000) }).catch(() => null);
     return new Response(null, { status: 204 });
   }
 
@@ -284,6 +287,13 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     if (said === 'full') return problem(409, 'full', 'This letter already has ten replies. Please write to the sender.');
     if (said === 'ok') return json({ ok: true }, 201);
   }
+  // They corrected their name. The office should see the new one.
+  if (reply && post && !reply[2]) {
+    const body = await fields(req);
+    if (!(await spend(env, req, 'rename', 30, 1000))) return LIMIT();
+    await desk(env, 'rename', { id: reply[1], key: clean(body.key, 40), from: clean(body.from, 80) });
+    return json({ ok: true });
+  }
   if (reply && method === 'GET' && !reply[2]) {
     const letter = await desk<Letter | null>(env, 'read', { id: reply[1], key: url.searchParams.get('key') });
     if (letter) return json(letter);
@@ -298,7 +308,10 @@ export default {
     const url = new URL(req.url);
     if (url.pathname.startsWith('/api/')) {
       try {
-        return await api(req, env, ctx, url);
+        const work = api(req, env, ctx, url);
+        // Whoever closes the page stops waiting, but the work must go on: hanging up, or remembering which clip to delete.
+        ctx.waitUntil(work.catch(() => {}));
+        return await work;
       } catch (e) {
         console.error('api', url.pathname.split('/').slice(0, 3).join('/'), e instanceof Error ? e.message : 'unknown');
         return problem(500, 'internal', 'Something went wrong on our side. Your answers are still on your screen.');

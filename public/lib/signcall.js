@@ -8,9 +8,11 @@ const CONNECT_MS = 15_000;
 const FINAL_MS = 12_000;
 /** How long the avatar may take to start, or to go on with the next sentence. */
 const NEXT_MS = 12_000;
+/** How long to look for one more sentence when the text seems to be over. */
+const LAST_MS = 1_500;
 const letters = (/** @type {string} */ s) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
 
-/** @typedef {{ event: string, want: string, sentences: number, got: number, done: number, items: Map<string, string>, timer: number, tell: (sentence: string) => void, over: (ok: boolean) => void }} Render */
+/** @typedef {{ event: string, want: string, sentences: number, got: string, done: number, items: Map<string, string>, timer: number, tell: (sentence: string) => void, over: (ok: boolean) => void }} Render */
 /** @typedef {{ tag: string, event: string, end?: string, stopped: boolean, skipped?: boolean, item: string, timer: number }} Read */
 const NOTHING = { text: '', model: '', confidence: null, segments: [], item: '' };
 
@@ -92,21 +94,22 @@ export class SignCall extends EventTarget {
       this.#trickle(pending);
     });
 
-    await pc.setLocalDescription(await pc.createOffer());
-    const res = await fetch(this.#url, { method: 'POST', headers: { 'Content-Type': 'application/sdp' }, body: pc.localDescription?.sdp });
-    if (res.status !== 201) {
-      const problem = await res.json().catch(() => null);
-      this.close(problem?.error?.code ?? `http_${res.status}`);
-      throw new Error(problem?.error?.message ?? `The call was refused (${res.status}).`);
-    }
-    if (this.#closed) throw new Error('hung_up');
-    this.#placed = true;
-    await pc.setRemoteDescription({ type: 'answer', sdp: await res.text() });
-    this.#trickle(pending);
+    // Whatever goes wrong from here on, the call may already exist at Sign-Speak, so it has to be hung up.
     try {
+      await pc.setLocalDescription(await pc.createOffer());
+      const res = await fetch(this.#url, { method: 'POST', headers: { 'Content-Type': 'application/sdp' }, body: pc.localDescription?.sdp });
+      if (res.status !== 201) {
+        const problem = await res.json().catch(() => null);
+        this.close(problem?.error?.code ?? `http_${res.status}`);
+        throw new Error(problem?.error?.message ?? `The call was refused (${res.status}).`);
+      }
+      if (this.#closed) throw new Error('hung_up');
+      this.#placed = true;
+      await pc.setRemoteDescription({ type: 'answer', sdp: await res.text() });
+      this.#trickle(pending);
       await admitted;
     } catch (e) {
-      this.close('timeout');
+      this.close('not_connected');
       throw e;
     }
   }
@@ -178,13 +181,17 @@ export class SignCall extends EventTarget {
       case 'slg.render.done': {
         const r = this.#render;
         if (!r?.items.has(event.item_id)) break;
-        r.got += letters(r.items.get(event.item_id) ?? '').length;
+        r.got += letters(r.items.get(event.item_id) ?? '');
         r.done += 1;
         r.items.delete(event.item_id);
         // Long text is signed one sentence at a time, so "done" can mean "more to come".
         if (event.status === 'canceled') r.over(false);
-        else if (!r.items.size && (r.got >= r.want.length * 0.95 || r.done >= r.sentences)) r.over(true);
-        else this.#patience(r, NEXT_MS);
+        else if (!r.items.size && r.got === r.want) r.over(true);
+        else if (!r.items.size && (r.got.length >= r.want.length * 0.95 || r.done >= r.sentences)) {
+          // The avatar may write a number another way, so this is probably the end. A last short sentence would start right away.
+          clearTimeout(r.timer);
+          r.timer = window.setTimeout(() => r.over(true), LAST_MS);
+        } else this.#patience(r, NEXT_MS);
         break;
       }
       case 'slg.canceled': this.#canceling = Math.max(0, this.#canceling - 1); break;
@@ -290,7 +297,7 @@ export class SignCall extends EventTarget {
       if (this.state !== 'live') return resolve(false);
       /** @type {Render} */
       const r = {
-        event: '', want: letters(text), sentences: text.split(/[.!?]+(?:\s+|$)/).filter((s) => s.trim()).length, got: 0, done: 0, items: new Map(), timer: 0, tell,
+        event: '', want: letters(text), sentences: text.split(/[.!?]+(?:\s+|$)/).filter((s) => s.trim()).length, got: '', done: 0, items: new Map(), timer: 0, tell,
         over: (ok) => { clearTimeout(r.timer); if (this.#render === r) this.#render = null; resolve(ok); },
       };
       this.#render = r;

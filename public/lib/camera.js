@@ -73,11 +73,14 @@ export class SampleSigner {
   }
 }
 
+const TYPES = ['video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
+
 /** Records one stretch of video in memory. */
 export class Clip {
-  constructor(/** @type {MediaStream} */ stream) {
-    const type = ['video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'].find((t) => MediaRecorder.isTypeSupported(t));
-    this.recorder = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 1_200_000 });
+  constructor(/** @type {MediaStream} */ stream, types = TYPES, bits = 1_200_000) {
+    const type = types.find((t) => MediaRecorder.isTypeSupported(t));
+    this.stream = stream;
+    this.recorder = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: bits });
     this.at = performance.now();
     /** @type {Blob[]} */
     this.parts = [];
@@ -95,6 +98,9 @@ export class Clip {
     return new Blob(this.parts, { type: this.recorder.mimeType.split(';')[0] || 'video/webm' });
   }
 }
+
+/** The avatar's own video. WebM first, because the size of a live picture can change on the way. */
+export const filmAvatar = (/** @type {MediaStream} */ stream) => new Clip(stream, ['video/webm;codecs=vp8', 'video/webm', 'video/mp4'], 2_500_000);
 
 const ROLL_MS = 8_000;
 const OVERLAP_MS = 2_500;

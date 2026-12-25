@@ -14,7 +14,7 @@ Sign Here closes that loop. The English goes back into ASL before it counts.
 
 - **No answer is on the letter until you confirm it.** Unconfirmed words are shown in pencil, and the letter cannot be finished with them. The "yes" button comes after the signing. You may skip the signing, and sometimes the avatar is not connected. Then the stamp says "I said yes" and not "Checked by me".
 - **Your name goes on last.** The avatar also signs the sentences that you did not write. Then it asks for one more yes, and only that puts your name on the letter. If you change anything, your name comes off again.
-- **You compare ASL with ASL.** Your own recording plays next to the avatar while it signs the English back.
+- **You compare ASL with ASL.** Your own recording plays in a corner of the avatar's picture while it signs the English back. One press swaps the two. "Slower" shows the sign-back again at about half the speed.
 - **A yes has to be a yes.** You can sign it. "Yes, but change Tuesday" does not count as one.
 - **Nothing changes the English after you say yes.** Each letter is a fixed template. The blanks hold exactly what you confirmed. No other AI touches them.
 - **Dates, times, numbers and names get a second look,** because those are costly to get wrong.
@@ -63,7 +63,7 @@ A Cloudflare Worker (`src/`) with one small SQLite Durable Object that keeps the
 
 ## Run it
 
-You need Node 22 and a Sign-Speak API key.
+You need Node 22 and a Sign-Speak API key. `npm run clips` also needs [ffmpeg](https://ffmpeg.org).
 
 ```bash
 cp .env.example .env      # add your key

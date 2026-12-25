@@ -12,6 +12,17 @@ test('finds the details that are costly to get wrong', () => {
   assert.deepEqual(kinds("It's at three o'clock."), ["time:three o'clock"]);
 });
 
+test('a name is marked in full, also at the start of an answer', () => {
+  const names = (/** @type {string} */ t, asked = false) => facts(t, asked).filter((f) => f.kind === 'name').map((f) => f.text);
+  assert.deepEqual(names('Dana Brooks will come.'), ['Dana Brooks']);
+  assert.deepEqual(names('Lakeside Community College.'), ['Lakeside Community College']);
+  assert.deepEqual(names('My sister Rosa Lopez, or José García.'), ['Rosa Lopez', 'José García']);
+  assert.deepEqual(names('When Dana comes. Yes. Rosa Diaz can.'), ['Dana', 'Rosa Diaz']);
+  // Every first word has a capital. Alone it is a name only if the question asked for one.
+  assert.deepEqual([names('Rosa will pick her up.'), names('Rosa will pick her up.', true)], [[], ['Rosa']]);
+  assert.deepEqual([names('Both parents.', true), names('Science building.'), names('ASL. American Sign Language.', true)], [[], [], []]);
+});
+
 test('ordinary words are not details', () => {
   assert.deepEqual(kinds('I would like an interpreter in person, please.'), []);
   assert.deepEqual(kinds('The one in the kitchen is broken.'), []);
@@ -65,6 +76,17 @@ const pairs = {
     ['It is in room 214.', 'It is in room 2 1 4.'],
     ['It is in the science building, room 214.', 'It is in the Science Building, Room 214.'],
     ['I want an interpreter in person, not on video.', 'I want an in-person interpreter instead of video.'],
+    ['I want an interpreter in person, not on video.', 'I prefer an in-person interpreter, not video.'],
+    ["The sink isn't working.", 'The sink is not working.'],
+    ["It's broken.", 'The sink is broken.'],
+    ['I have a biology class at the college.', "I'm taking a biology course at college."],
+    ['The problem started three days ago.', 'It began 3 days ago.'],
+    ['Please book the same interpreter every week.', 'Book the same interpreter each week, please.'],
+    ['The classes are on Monday.', 'The class is on Monday.'],
+    ['Water gets on the kitchen floor.', 'The water is all over the kitchen floor.'],
+    ['I need interpreting for a class.', 'I need an interpreter for a class.'],
+    ['There is no hot water.', "We don't have hot water."],
+    ['Someone can come on Monday morning.', 'They can come Monday in the morning.'],
   ]],
   'something the signer has to decide': [false, [
     ['I want an interpreter in person, not on video.', 'I want an interpreter on video, not in person.'],
@@ -75,6 +97,24 @@ const pairs = {
     ['It is at Baker Hall.', 'It is at Barker Hall.'],
     ['My class is at the college at 2 pm.', 'My dog is at the vet at 2 pm.'],
     ['I have a biology class at the college.', 'I have a chemistry test at the college.'],
+    // One word in place of another: that is what a wrong reading looks like.
+    ['I have a biology class at the college.', 'I have a chemistry class at the college.'],
+    ['The sink is broken.', 'The heater is broken.'],
+    ['The sink is broken.', 'The light is broken.'],
+    ['I need a Deaf interpreter.', 'I need a hearing interpreter.'],
+    ['My daughter is sick.', 'My son is sick.'],
+    ['My daughter was sick with the flu and stayed home for three days.', 'My son was sick with the flu and stayed home for three days.'],
+    ['She is allergic to peanuts.', 'She is allergic to penicillin.'],
+    ['Rosa will pick up my son.', 'Anna will pick up my son.'],
+    ['Dana Brooks will teach it.', 'Dana Banks will teach it.'],
+    ['I agree with the plan.', 'I disagree with the plan.'],
+    ['I can come before 2 pm.', 'I can come after 2 pm.'],
+    ['On Tuesday or Thursday.', 'On Tuesday and Thursday.'],
+    ['It is on the second floor.', 'It is on the third floor.'],
+    ['I want the same interpreter.', 'I want a different interpreter.'],
+    ['I can go.', "I can't go."],
+    // One reading lost more than half of it.
+    ['I have a class.', 'I have a class at the college with my friend and then a test.'],
   ]],
 };
 for (const [name, [agree, list]] of Object.entries(pairs)) {

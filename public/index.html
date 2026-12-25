@@ -98,7 +98,8 @@
     </section>
 
     <!-- The conversation and the letter -->
-    <section class="view work" id="work" aria-label="Your letter" hidden>
+    <section class="view work" id="work" aria-labelledby="work-title" hidden>
+      <h1 class="unseen" id="work-title">Your letter</h1>
       <div class="stage" id="stage" data-look="avatar" data-phase="ask">
         <div class="stage-box">
           <div class="pane avatar" id="pane-avatar">
@@ -113,12 +114,14 @@
             <span class="who" id="me-who">You</span>
           </div>
           <button class="swap" id="swap" type="button" hidden aria-label="Swap the two videos"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4L3 8l4 4M3 8h13M17 20l4-4-4-4M21 16H8"/></svg></button>
+          <button class="hold" id="hold" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M8 5v14M16 5v14"/></svg>Pause</button>
         </div>
 
         <div class="say" role="status" aria-atomic="true">
           <p class="cue" id="cue" tabindex="-1"></p>
           <p class="caption" id="caption"></p>
         </div>
+        <p class="live-words" id="live-words" aria-hidden="true"></p>
         <p class="script" id="script" hidden></p>
         <div class="chips" id="chips"></div>
         <div class="second" id="second" hidden></div>

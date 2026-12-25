@@ -102,10 +102,17 @@ export function notHere(text, answer = false) {
   return NOT_HERE.find((t) => (t.always || !answer) && t.test.test(text))?.why ?? null;
 }
 
+/** A longer line is a paragraph. Nobody can answer that as one question. */
+const LINE = 200;
+/** A label has one line on the letter. It ends with a whole word, and shows that something is missing. */
+const short = (/** @type {string} */ text) => (text.length <= 80 ? text : `${text.slice(0, 80).replace(/\s+\S*$/, '').replace(/[\s,;:(-]+$/, '')}…`);
+/** Forms often leave out the question mark. */
+const ASKS = /^(?:do|does|did|is|are|was|were|has|have|can|could|will|would|should|who|whose|what|when|where|why|which|how)\b/i;
+
 /**
  * Turns pasted lines into questions the avatar can ask.
  * @param {string} pasted
- * @returns {{ questions: Question[], refused: string | null, dropped: string[] }}
+ * @returns {{ questions: Question[], refused: string | null, dropped: string[], long: string[] }} `long`: lines that somebody has to split first
  */
 export function questionsFrom(pasted) {
   const refused = notHere(pasted);
@@ -114,22 +121,30 @@ export function questionsFrom(pasted) {
     .filter((l) => l.length > 2);
   const kept = lines.slice(0, 8);
   const questions = kept.map((line, i) => {
-    const label = line.replace(/[:?]\s*$/, '').slice(0, 80);
-    const ask = /[?]$/.test(line) ? line : `Please tell me: ${label.charAt(0).toLowerCase()}${label.slice(1)}.`;
+    const whole = line.replace(/[\s:.?]+$/, '');
+    const question = /\?\s*$/.test(line) || ASKS.test(whole) ? `${whole}?` : '';
+    // "IEP meeting" keeps its capital letters, "Reason" does not need one.
+    const ask = question || `Please tell me: ${whole.replace(/^\p{Lu}(?=\p{Ll})/u, (c) => c.toLowerCase())}.`;
     const needs = /\b(when|date|time|day)\b/i.test(line) ? /** @type {const} */ ('when') : undefined;
-    return { id: `q${i + 1}`, label, ask: ask.slice(0, 160), hint: `An answer to the question: ${label}`, needs };
+    return { id: `q${i + 1}`, label: short(question || whole), ask, hint: `An answer to the question: ${whole}`, needs };
   });
-  return { questions, refused, dropped: lines.slice(kept.length) };
+  return { questions, refused, dropped: lines.slice(kept.length), long: lines.filter((l) => l.length > LINE) };
 }
 
 /** @param {Question[]} questions @param {string[]} [dropped] questions of the form that did not fit @returns {Letter & { dropped: string[] }} */
 export function customLetter(questions, dropped = []) {
   return {
     dropped, id: 'custom', form: 'SH-0', name: 'My own questions', card: '', subject: 'My answers',
-    typed: [{ id: 'name', label: 'Your name', kind: 'text', placeholder: 'Maya Ortiz', required: true }],
+    typed: [
+      { id: 'name', label: 'Your name', kind: 'text', placeholder: 'Maya Ortiz', required: true },
+      { id: 'title', label: 'What is the form called? (optional)', kind: 'text', placeholder: 'Absence form' },
+      { id: 'to', label: 'Who gets it? (optional)', kind: 'text', placeholder: 'Lakeside Elementary School' },
+    ],
     questions, open: [], close: [],
   };
 }
+/** The heading of the letter. For somebody's own questions that is the name of the form. */
+export const subjectOf = (/** @type {Letter} */ letter, /** @type {Record<string, string>} */ typed) => (letter.id === 'custom' && typed.title?.trim()) || letter.subject;
 
 const fill = (/** @type {string} */ line, /** @type {Record<string, string>} */ typed) =>
   line.replace(/\{(\w+)\}/g, (_, k) => (typed[k] ?? '').trim() || '____');
@@ -169,12 +184,12 @@ export function compose(letter, typed, answers, extra = {}) {
 
 /** @param {Line[]} lines */
 export function plainText(lines) {
-  return lines.map((l, i) => `${!i ? '' : l.kind === 'name' ? '\n' : '\n\n'}${l.kind === 'answer' ? `${l.label}: ${l.text}` : l.text}`).join('');
+  return lines.map((l, i) => `${!i ? '' : l.kind === 'name' ? '\n' : '\n\n'}${l.kind === 'answer' ? `${l.label}${/[?…]$/.test(l.label ?? '') ? '' : ':'} ${l.text}` : l.text}`).join('');
 }
 
 /** The whole letter as sentences the avatar can sign, one for each line, without the web addresses. */
 export function toSign(/** @type {Line[]} */ lines) {
-  return lines.map((l) => (l.kind === 'answer' ? `${l.label}. ${l.text}`
+  return lines.map((l) => (l.kind === 'answer' ? `${(l.label ?? '').replace(/…$/, '').replace(/([^?])$/, '$1.')} ${l.text}`
     : l.text.replace(/ Details: \S+/, '').replace(/:\s*https?:\/\/\S+/, '.').replace(/,$/, '.').replace(/([^.!?])$/, '$1.')));
 }
 

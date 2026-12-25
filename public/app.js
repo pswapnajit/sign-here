@@ -1,7 +1,7 @@
-import { LETTERS, compose, plainText, toSign, openQuestions, questionsFrom, customLetter, notHere, tidy, madeWith } from './lib/letters.js';
+import { LETTERS, compose, plainText, toSign, openQuestions, questionsFrom, customLetter, subjectOf, notHere, tidy, madeWith } from './lib/letters.js';
 import { facts, missing, reply, choice, compare } from './lib/check.js';
 import { SignCall } from './lib/signcall.js';
-import { openCamera, blankStream, SampleSigner, Tape } from './lib/camera.js';
+import { openCamera, blankStream, SampleSigner, Tape, filmAvatar } from './lib/camera.js';
 
 const $ = (/** @type {string} */ id) => /** @type {any} */ (document.getElementById(id));
 const wait = (/** @type {number} */ ms) => new Promise((r) => setTimeout(r, ms));
@@ -12,6 +12,8 @@ const PAUSE_MS = 2000;
 const IDLE_MS = 2.5 * 60_000;
 /** The server ends a call after 10 minutes. Between two questions is a better moment for a new one. */
 const CALL_AGE_MS = 7 * 60_000;
+/** A press this soon after the buttons changed was meant for the button that was there before. */
+const NEW_MS = 500;
 
 // `?dev=mock` works only on this computer, for working on the layout without a key.
 const mock = location.hostname === 'localhost' && new URLSearchParams(location.search).get('dev') === 'mock';
@@ -24,12 +26,15 @@ const app = {
   stream: null, filming: null, sample: null, tape: null, clip: null,
   /** Second readings still under way, and moments already explained in ASL. */
   pending: new Set(), told: new Set(),
-  kept: null, note: '', auto: false, tries: 0, takes: 0, teach: false,
+  note: '', auto: false, replay: null, tries: 0, takes: 0, teach: false,
   ...blank(),
 };
-/** What belongs to one letter. `extras`: they chose what else goes on it. `signed`: their name is on it. */
+/**
+ * What belongs to one letter. `kept`: answers they took back with "Change", until there is a new one.
+ * `extras`: they chose what else goes on it. `signed`: their name is on it. `mine`: this is the letter saved in this browser.
+ */
 function blank() {
-  return { answers: {}, blobs: {}, drafts: {}, reply: null, rights: false, how: false, extras: false, signed: false, watched: false, skipped: false, shown: new Set() };
+  return { answers: {}, blobs: {}, drafts: {}, kept: {}, mine: false, reply: null, rights: false, how: false, extras: false, signed: false, watched: false, skipped: false, shown: new Set() };
 }
 /** @type {{ ask: Record<string, any>, ui: Record<string, any>, sample: Record<string, any> }} */
 const clips = await fetch('/clips/manifest.json').then((r) => (r.ok ? r.json() : null)).catch(() => null) ?? { ask: {}, ui: {}, sample: {} };
@@ -37,7 +42,7 @@ const clips = await fetch('/clips/manifest.json').then((r) => (r.ok ? r.json() :
 const ICON = {
   yes: '<path d="M4 13l5 5L20 6"/>', again: '<path d="M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7"/>',
   fix: '<path d="M4 20l1-5L16 4l4 4L9 19z"/>', go: '<path d="M5 12h14M13 6l6 6-6 6"/>', eye: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
-  stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>', type: '<path d="M4 7V5h16v2M12 5v14M9 19h6"/>',
+  stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>', slow: '<path d="M11 6l-7 6 7 6M20 6l-7 6 7 6"/>', type: '<path d="M4 7V5h16v2M12 5v14M9 19h6"/>',
 };
 const icon = (/** @type {keyof typeof ICON} */ n) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[n]}</svg>`;
 
@@ -106,16 +111,20 @@ $('demo-go').onclick = () => {
 
 const stored = () => { try { return JSON.parse(localStorage.getItem(SAVED) ?? 'null'); } catch { return null; } };
 const saved = stored();
+const letterOf = (/** @type {any} */ s) => (s.letterId === 'custom' ? customLetter(s.questions ?? [], s.dropped) : LETTERS.find((x) => x.id === s.letterId));
 if (saved?.typed?.name && saved.letterId) {
-  const l = saved.letterId === 'custom' ? customLetter(saved.questions ?? [], saved.dropped) : LETTERS.find((x) => x.id === saved.letterId);
+  const l = letterOf(saved);
   if (l) {
     const left = openQuestions(l, saved.answers).length;
     $('resume').hidden = false;
     $('resume').textContent = left ? `Continue my letter (${left} left)` : saved.signed ? 'Open my finished letter' : 'Continue my letter (only your name is left)';
     $('resume').onclick = () => {
-      const { typed, answers, reply, rights, how, extras, signed, watched } = stored() ?? saved; // it may have changed since this page was opened
-      Object.assign(app, blank(), { letter: l, typed, answers, reply, rights, how, extras, signed, watched });
-      signed && !openQuestions(l, answers).length ? done() : setup(l);
+      const now = stored(); // another tab may have changed it, erased it, or started another letter
+      const letter = now && letterOf(now);
+      if (!letter) return location.reload();
+      const { typed, answers, reply, rights, how, extras, signed, watched } = now;
+      Object.assign(app, blank(), { letter, typed, answers, reply, rights, how, extras, signed, watched, mine: true });
+      signed && !openQuestions(letter, answers).length ? done() : setup(letter);
     };
     if (saved.reply) {
       repliesTo(saved.reply).then((replies) => {
@@ -140,14 +149,20 @@ function save() {
   const own = letter.id === 'custom' ? { questions: letter.questions, dropped: letter.dropped } : {};
   try {
     localStorage.setItem(SAVED, JSON.stringify({ letterId: letter.id, ...own, typed, answers, reply, rights, how, extras, signed, watched }));
+    app.mine = true;
   } catch { /* private window: the letter still works, it just is not kept */ }
 }
 
 /* ---------- setup ---------- */
 
+/** When they were last asked to press Start again, and whether they were told that another letter will be erased. */
+let warned = -NEW_MS;
+let erases = false;
+
 function setup(/** @type {any} */ letter) {
   if (letter !== app.letter) Object.assign(app, blank());
   app.letter = letter;
+  erases = false;
   $('setup-title').textContent = letter?.name ?? 'Use my own questions';
   $('own').hidden = Boolean(letter);
   $('setup-error').textContent = '';
@@ -175,8 +190,10 @@ document.addEventListener('click', (e) => {
 
 $('setup-form').addEventListener('submit', (/** @type {SubmitEvent} */ e) => {
   e.preventDefault();
+  if (performance.now() - warned < NEW_MS) return; // the second half of a double press has not read the warning
   const mode = /** @type {HTMLButtonElement} */ (e.submitter)?.value ?? 'camera';
   const stop = (/** @type {string} */ text, /** @type {HTMLElement | null} */ field = null) => {
+    warned = performance.now();
     $('setup-error').textContent = text;
     field?.setAttribute('aria-invalid', 'true');
     field?.focus();
@@ -186,9 +203,11 @@ $('setup-form').addEventListener('submit', (/** @type {SubmitEvent} */ e) => {
   let letter = app.letter;
   if (!$('own').hidden) {
     const box = $('own-text');
-    const { questions, refused, dropped } = questionsFrom(box.value);
+    const { questions, refused: about, dropped, long } = questionsFrom(box.value);
+    const refused = about ?? notHere(String(new FormData($('setup-form')).get('title') ?? ''));
     if (refused) return stop(`This looks like it is about ${refused}. Please ask a person or an interpreter for help with that.`, box);
     if (!questions.length) return stop('Paste at least one question.', box);
+    if (long.length) return stop(`This line is too long for one question: “${long[0].slice(0, 60).trim()}…” Please make it shorter, or put each question on a line of its own.`, box);
     // Nobody should send half a form without knowing it.
     if (dropped.length && box.dataset.known !== box.value) {
       box.dataset.known = box.value;
@@ -197,14 +216,20 @@ $('setup-form').addEventListener('submit', (/** @type {SubmitEvent} */ e) => {
     letter = customLetter(questions, dropped);
   }
   const form = new FormData($('setup-form'));
+  const { name } = app.typed;
   for (const f of letter.typed) {
     app.typed[f.id] = String(form.get(f.id) ?? '').trim();
     if (f.required && !app.typed[f.id]) return stop(`Please fill in: ${f.label}`, $('setup-form').elements[f.id]);
   }
   // Typed words go to Sign-Speak too, so that the avatar can sign them.
   if (!$('agree').checked) return stop(AGREE, $('agree'));
+  if (mode !== 'sample' && !app.mine && !erases && Object.keys(stored()?.answers ?? {}).length) {
+    erases = true;
+    return stop('This browser keeps one letter. Starting this one erases the other, and any answer to it. To keep it, press Back and open it. To go on, press Start again.');
+  }
   app.letter = letter;
   app.teach = $('teach').checked;
+  if (app.reply && name !== app.typed.name) fetch(`/api/letters/${app.reply.id}`, { method: 'POST', body: JSON.stringify({ key: app.reply.key, from: app.typed.name }) }).catch(() => {});
   begin(mode);
 });
 
@@ -311,11 +336,16 @@ let idle = 0;
 function restless(ms = IDLE_MS) {
   clearTimeout(idle);
   idle = window.setTimeout(() => {
-    if (inView('work') && app.phase !== 'fix') return pause();
+    if (inView('work') && !['fix', 'paused'].includes(app.phase)) return pause();
     // Whoever types may think for a long time. Their words stay, but the line and the camera do not.
-    app.call?.close();
+    hangUp();
     if (inView('work')) darken();
   }, ms);
+}
+/** On purpose, so "Not connected" in red would be the wrong thing to say. */
+function hangUp() {
+  app.call?.close();
+  line('idle', '');
 }
 function darken() {
   if (app.mode === 'camera') app.stream?.getTracks().forEach((/** @type {MediaStreamTrack} */ t) => t.stop());
@@ -324,17 +354,19 @@ addEventListener('pagehide', () => app.call?.close());
 
 /** Nothing is watched, recorded or spent until they come back. */
 function pause(text = 'Paused. Press Continue when you are ready.') {
+  const { auto } = app;
   settle();
   app.auto = false;
-  app.call?.close();
+  hangUp();
   dropTape();
   darken();
   setPhase('paused', {
     cue: text, caption: current()?.ask, look: 'avatar',
-    actions: [{ label: 'Continue', icon: 'go', look: 'flagged', on: goOn, key: ' ' }, ...(current() ? [{ label: 'Type it instead', icon: 'type', on: typeIt }] : [])],
+    actions: [{ label: 'Continue', icon: 'go', look: 'flagged', on: () => { app.auto = auto; goOn(); }, key: ' ' }, ...(current() ? [{ label: 'Type it instead', icon: 'type', on: typeIt }] : [])],
   });
   explain('paused');
 }
+$('hold').onclick = () => pause();
 
 async function goOn() {
   const turn = settle();
@@ -345,7 +377,8 @@ async function goOn() {
   if (!q) return finish();
   app.takes = 0; // the sample signer gets its three tries again
   const a = app.answers[q.id];
-  a?.text && !a.locked ? check() : listen();
+  if (a?.locked) return goNext();
+  a?.text ? check() : listen();
 }
 
 /* ---------- the conversation ---------- */
@@ -374,6 +407,7 @@ function letGo() {
   dropTape();
   app.stream?.getTracks().forEach((/** @type {MediaStreamTrack} */ t) => t.stop());
   app.sample?.stop();
+  forgetReplay();
   Object.assign(app, { stream: null, sample: null });
   line('idle', '');
 }
@@ -409,6 +443,19 @@ const kbd = (/** @type {string} */ key) => el('kbd', {}, key);
 
 function cue(/** @type {string} */ text) { $('cue').textContent = text; }
 
+/** When this step began, and which buttons were on screen before it. */
+let began = -NEW_MS;
+/** @type {string[]} */
+let gone = [];
+/** A finger may already be on its way when the buttons change. A key (detail 0) does not aim at a place. */
+const tooSoon = (/** @type {MouseEvent} */ e, label = '') => e.detail > 0 && performance.now() - began < NEW_MS && !gone.includes(label);
+const glide = () => /** @type {ScrollBehavior} */ (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
+
+/** On a small or zoomed screen the avatar may have been scrolled away, and now it is what they need to see. */
+function avatarInView() {
+  if (inView('work') && $('pane-avatar').parentElement.getBoundingClientRect().top < 0) $('stage').scrollIntoView({ block: 'start', behavior: glide() });
+}
+
 /**
  * Everything on the stage changes here, together.
  * @param {string} phase
@@ -416,17 +463,23 @@ function cue(/** @type {string} */ text) { $('cue').textContent = text; }
  */
 function setPhase(phase, s) {
   // Someone who moves by keyboard or switch must not lose their place when the buttons change.
-  const held = /** @type {HTMLElement | null} */ (document.activeElement?.closest('#actions button, #second button, #fixer textarea, #extras input'));
+  const held = /** @type {HTMLElement | null} */ (document.activeElement?.closest('#actions button, #second button, #fixer textarea, #extras input, #hold, #swap'));
   const label = held?.textContent;
   app.phase = phase;
   restless();
   const stage = $('stage');
+  if (stage.dataset.phase !== phase) {
+    began = performance.now();
+    gone = [...$('actions').children].map((b) => b.textContent);
+  }
   stage.dataset.phase = phase;
   stage.dataset.look = s.look ?? stage.dataset.look;
   $('ask-clip').pause();
   cue(s.cue);
   $('caption').textContent = s.caption ?? '';
   $('caption').classList.toggle('english', Boolean(s.english));
+  $('live-words').textContent = '';
+  $('hold').hidden = ['paused', 'fix', 'change', 'refused'].includes(phase);
   $('fixer').hidden = phase !== 'fix';
   $('second').hidden = phase !== 'choose';
   $('extras').hidden = phase !== 'extras';
@@ -438,9 +491,14 @@ function setPhase(phase, s) {
   $('keys').replaceChildren(...(s.keys ?? []));
   $('actions').replaceChildren(...(s.actions ?? []).map((a) => el('button', {
     type: 'button', className: `big ${a.look ?? ''}`, html: `${a.icon ? icon(a.icon) : ''}<span>${a.label}</span>`, data: { key: a.key ?? '' },
-    onclick: () => { if (a.manual) app.auto = false; a.on(); },
+    onclick: (/** @type {MouseEvent} */ e) => {
+      if (tooSoon(e, a.label)) return;
+      if (a.manual) app.auto = false;
+      a.on();
+    },
   })));
   if (held && (!held.isConnected || held.closest('[hidden]'))) ([...$('actions').children].find((b) => b.textContent === label) ?? $('cue')).focus({ preventScroll: true });
+  if (['ask', 'check', 'choose', 'rest', 'name'].includes(phase)) avatarInView();
 }
 
 /** Plays a prepared clip, or asks the live avatar, or waits long enough to read. */
@@ -522,13 +580,9 @@ async function ask() {
   connect();
   record();
   drawPaper();
-  const kept = app.kept?.q === q.id ? app.kept.a : null;
   setPhase('ask', {
     cue: `Question ${app.at + 1} of ${app.letter.questions.length}`, caption: q.ask, look: 'avatar',
-    actions: [
-      { label: 'I am ready to answer', icon: 'go', look: 'flagged', on: () => listen() },
-      ...(kept ? [{ label: 'Keep what I had', icon: 'yes', on: () => { app.answers[q.id] = kept; lock(); } }] : []),
-    ],
+    actions: [{ label: 'I am ready to answer', icon: 'go', look: 'flagged', on: () => listen() }, ...keepOld()],
   });
   const clip = clips.ask[`${app.letter.id}-${q.id}`];
   if (!clip) await ready();
@@ -537,8 +591,22 @@ async function ask() {
   if (turn === app.turn) listen();
 }
 
+/** After "Change", the old answer is one press away until there is a new one. */
+function keepOld() {
+  const { id } = current();
+  const had = app.kept[id];
+  if (!had) return [];
+  const on = () => {
+    app.answers[id] = had.a;
+    app.blobs[id] = had.clip;
+    had.a.second ? check() : lock();
+  };
+  return [{ label: 'Keep what I had', icon: 'yes', on }];
+}
+
 const typeIt = () => fix(true);
 const others = () => [
+  ...keepOld(),
   { label: 'See the question again', icon: 'eye', on: ask },
   { label: 'Type it instead', icon: 'type', on: typeIt, manual: true },
   ...(current().optional ? [{ label: 'Skip this one', on: skip }] : []),
@@ -672,7 +740,8 @@ function gotAnswer(/** @type {string} */ text, /** @type {any[]} */ segments = [
   const { from, whole } = app.clip ?? {};
   const job = Promise.resolve(app.film).then((blob) => {
     if (!blob) return;
-    if (app.blobs[q.id]) URL.revokeObjectURL(app.blobs[q.id].url);
+    const last = app.blobs[q.id];
+    if (last && last !== app.kept[q.id]?.clip) URL.revokeObjectURL(last.url);
     app.blobs[q.id] = { url: URL.createObjectURL(blob), from };
     if (!careful && whole) return secondReading(blob, q, a); // half a clip would only disagree
   }).catch(() => {}).finally(() => app.pending.delete(job));
@@ -708,9 +777,44 @@ async function check() {
   });
   details(a.text, q);
   showMine(q, a);
-  if (await signBack(turn, a.text)) a.seen = true;
+  forgetReplay();
+  /** @type {any} */
+  let tape = null;
+  const film = () => {
+    const { srcObject } = $('live-avatar');
+    if (tape?.stream === srcObject) return; // the next sentence of the same signing
+    tape?.done().catch(() => {});
+    try { tape = filmAvatar(srcObject); } catch { tape = null; }
+  };
+  const seen = await signBack(turn, a.text, film);
+  if (seen) a.seen = true;
+  if (turn !== app.turn || !seen) tape?.done().catch(() => {});
+  // The last sign is still on its way to the screen, so the recording goes on for a moment.
+  else if (tape) app.replay = { text: a.text, url: wait(600).then(() => tape.done()).then((/** @type {Blob} */ b) => URL.createObjectURL(b)).catch(() => '') };
   if (turn !== app.turn) return;
   a.second ? choose(q, a) : confirm();
+}
+
+function forgetReplay() {
+  app.replay?.url.then(URL.revokeObjectURL);
+  app.replay = null;
+}
+
+/** The avatar's last sign-back at about half the speed. It is a recording in this tab, so nothing is signed or sent again. */
+async function slower() {
+  const turn = settle();
+  const url = await app.replay?.url;
+  if (turn !== app.turn) return;
+  if (!url) return check();
+  cue(question('confirm'));
+  $('stage').dataset.look = 'avatar';
+  $('live-avatar').hidden = true;
+  const file = $('ask-clip');
+  file.hidden = false;
+  file.src = url;
+  file.playbackRate = 0.55;
+  avatarInView();
+  file.play().catch(() => {});
 }
 
 /** Their own recording runs beside the avatar, so they can compare ASL with ASL. */
@@ -741,7 +845,7 @@ const nameMe = () => { $('me-who').textContent = app.mode === 'sample' ? 'Sample
 $('swap').onclick = () => { $('stage').dataset.look = $('stage').dataset.look === 'me' ? 'avatar' : 'me'; };
 
 function details(/** @type {string} */ text, /** @type {any} */ q) {
-  const found = facts(text);
+  const found = facts(text, /\b(?:who|whose|name)\b/i.test(q.ask));
   const lack = missing(text, q.needs);
   $('chips').replaceChildren();
   if (found.length) $('chips').append('Look closely at:', ...found.map((f) => el('span', { className: 'chip' }, f.text.replace(/\.$/, ''))));
@@ -773,7 +877,10 @@ function confirm() {
   const a = app.answers[q.id];
   setPhase('confirm', {
     cue: question('confirm'), caption: a.text, english: true, look: 'avatar',
-    actions: [...choices(), { label: 'Watch again', icon: 'eye', on: check }, ...takeOver()],
+    actions: [
+      ...choices(), { label: 'Watch again', icon: 'eye', on: check },
+      ...(app.replay?.text === a.text ? [{ label: 'Slower', icon: 'slow', on: slower, manual: true }] : []), ...takeOver(),
+    ],
     keys: youCanSign('YES', 'NO'),
   });
   const lack = details(a.text, q);
@@ -804,7 +911,8 @@ function lock() {
   if (!a?.text) return;
   const turn = settle();
   a.locked = true;
-  Object.assign(app, { fresh: q.id, kept: null });
+  app.fresh = q.id;
+  delete app.kept[q.id];
   save();
   drawPaper();
   setPhase('locked', { cue: 'On the letter', caption: a.text, english: true });
@@ -825,8 +933,10 @@ function again() {
 }
 
 function skip() {
-  app.answers[current().id] = { text: '', locked: false, skipped: true };
-  app.kept = null;
+  const { id } = current();
+  app.answers[id] = { text: '', locked: false, skipped: true };
+  delete app.kept[id];
+  save();
   goNext();
 }
 
@@ -839,12 +949,12 @@ function fix(/** @type {boolean} */ empty) {
   setPhase('fix', {
     cue: empty ? 'Type your answer' : 'Fix the words', caption: q.ask, look: 'avatar',
     actions: [
-      { label: 'Check it in ASL', icon: 'go', look: 'go', on: use },
+      { label: 'Check it in ASL', icon: 'go', look: 'go', on: use }, ...keepOld(),
       ...(app.mode === 'type' ? (q.optional ? [{ label: 'Skip this one', on: skip }] : []) : [{ label: 'Sign it instead', icon: 'again', on: again }]),
     ],
   });
   const box = $('fixer-text');
-  box.value = app.drafts[q.id] ?? (empty ? (app.kept?.q === q.id ? app.kept.a.text : '') : old?.text ?? '');
+  box.value = app.drafts[q.id] ?? (empty ? app.kept[q.id]?.a.text : old?.text) ?? '';
   box.oninput = () => { app.drafts[q.id] = box.value; }; // so it is still here after a look at another line
   box.focus();
   function use() {
@@ -919,7 +1029,7 @@ async function pressInstead() {
   const { press, button } = wish();
   cue(`The sample signer presses “${button}”`);
   await wait(900);
-  if (turn === app.turn) press();
+  if (turn === app.turn && app.auto) press();
 }
 
 /* ---------- a second pair of eyes ---------- */
@@ -958,10 +1068,12 @@ async function readClip(/** @type {Blob} */ blob, /** @type {any} */ q, /** @typ
  * the signer decides, even when the first reading already got a yes.
  */
 async function secondReading(/** @type {Blob} */ blob, /** @type {any} */ q, /** @type {any} */ a) {
-  const still = () => app.answers[q.id] === a && app.phase !== 'done';
+  const taken = () => app.kept[q.id]?.a === a; // taken back for now, but they may keep it after all
+  const still = () => (app.answers[q.id] === a || taken()) && app.phase !== 'done';
   const second = await readClip(blob, q, still);
   if (!second?.text || !still() || compare(a.text, second.text).agree) return;
   a.second = tidy(second.text);
+  if (taken()) return;
   if (a.locked) {
     a.locked = false;
     app.signed = false; // their name said yes to other words
@@ -976,12 +1088,10 @@ async function choose(/** @type {any} */ q, /** @type {any} */ a) {
   const turn = settle();
   drawPaper();
   app.two = [a.text, a.second];
-  const opened = performance.now();
   $('second').replaceChildren(...app.two.map((/** @type {string} */ text, /** @type {number} */ i) => el('div', { className: 'option' },
     el('b', { className: 'no' }, String(i + 1)), el('p', {}, text),
     el('button', { type: 'button', className: 'big', html: `${icon('eye')}<span>Watch</span>`, ariaLabel: `Watch ${i + 1} in ASL: ${text}`, onclick: () => watch(i) }),
-    // Not in the first moment: that press was meant for the button that was here before.
-    el('button', { type: 'button', className: 'big flagged', ariaLabel: `I meant ${i + 1}: ${text}`, onclick: () => { if (performance.now() - opened > 500) pick(i); } }, 'This one'))));
+    el('button', { type: 'button', className: 'big flagged', ariaLabel: `I meant ${i + 1}: ${text}`, onclick: (/** @type {MouseEvent} */ e) => { if (!tooSoon(e)) pick(i); } }, 'This one'))));
   setPhase('choose', { cue: question('choose'), look: 'avatar', actions: [...choices().slice(1), ...takeOver()], keys: youCanSign('ONE', 'TWO', 'NEITHER') });
   showMine(q, a);
   await explain('two');
@@ -999,12 +1109,15 @@ async function watch(/** @type {number} */ i) {
   const mark = (/** @type {number} */ at) => [...$('second').children].forEach((o, n) => o.classList.toggle('now', n === at));
   mark(-1);
   $('caption').textContent = '';
+  avatarInView();
   const live = await ready();
   if (!here()) return false;
   if (!live) { $('caption').textContent = 'The signing avatar is not connected right now.'; return false; }
   const seen = await signLive(two[i], () => { if (here()) { mark(i); $('caption').textContent = two[i]; } });
-  if (here()) mark(-1);
-  return seen && here();
+  if (!here()) return false;
+  mark(-1);
+  $('caption').textContent = ''; // the last one signed is not the one that was picked
+  return seen;
 }
 
 /** The one they meant is signed back once more, and it still needs a yes. So a misread ONE or TWO does no harm. */
@@ -1019,12 +1132,13 @@ function pick(/** @type {number} */ i) {
 function pencil(/** @type {string} */ text) {
   const slot = document.querySelector('#paper .blank[data-state="current"] .answer');
   if (slot) slot.textContent = text;
+  $('live-words').textContent = text; // on a small screen the letter is further down
 }
 
 /** Takes one answer back. The old words can still be kept. */
 function change(/** @type {any} */ q) {
   const had = app.answers[q.id];
-  app.kept = had?.text ? { q: q.id, a: { ...had, second: '' } } : null;
+  if (had?.text) app.kept[q.id] = { a: had, clip: app.blobs[q.id] };
   delete app.answers[q.id];
   app.signed = false; // their name comes off until the next yes
   if (inView('work')) {
@@ -1041,7 +1155,7 @@ function drawPaper(step = '') {
   const skeleton = compose(letter, typed, Object.fromEntries(letter.questions.map((/** @type {any} */ q) => [q.id, { text: 'x', locked: true }])), added());
   $('paper').replaceChildren(
     el('div', { className: 'form-head' }, el('span', {}, `Form ${letter.form}`), el('span', {}, 'Copy 1: yours')),
-    el('h2', {}, letter.subject),
+    el('h2', {}, subjectOf(letter, typed)),
     ...skeleton.map((l) => {
       if (l.kind === 'fixed') return el('p', { className: 'fixed part' }, l.text);
       if (l.kind === 'name') {
@@ -1070,7 +1184,7 @@ function drawPaper(step = '') {
 /** On a wide screen the letter scrolls beside the stage. On a small one it is below, and the stage matters more. */
 function keepInView(/** @type {Element | null} */ row) {
   if (!row || !inView('work') || !matchMedia('(min-width: 961px)').matches) return;
-  row.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  row.scrollIntoView({ block: 'nearest', behavior: glide() });
 }
 
 /** Marks the line that the avatar is on, sentence by sentence, and none at ''. */
@@ -1134,7 +1248,10 @@ function offerExtras() {
   settle();
   drawPaper();
   const go = async () => {
-    await app.linking;
+    const turn = settle();
+    if (app.linking) cue('Making the reply link');
+    while (app.linking) await app.linking;
+    if (turn !== app.turn) return; // they went on to something else in the meantime
     Object.assign(app, { extras: true, skipped: false });
     save();
     finish();
@@ -1173,7 +1290,7 @@ async function showLines(/** @type {any[]} */ lines, cue = 'The whole letter in 
   const seen = await signBack(turn, toSign(lines).join(' '), (sentence) => { restless(); $('caption').textContent = sentence; mark(sentence); });
   if (turn !== app.turn) return;
   mark('');
-  if (seen) lines.forEach((l) => app.shown.add(l.text));
+  if (seen) for (const l of lines) l.q ? app.answers[l.q].seen = true : app.shown.add(l.text);
   else app.skipped = true;
   finish();
 }
@@ -1231,7 +1348,7 @@ function done() {
   const { questions, dropped } = app.letter;
   $('done-lede').textContent = [
     app.mode === 'sample' ? 'This one belongs to the sample signer. Yours works the same way.'
-      : app.watched ? 'You watched all of it in ASL before your name went on. Now it can go.' : 'You said yes to every answer. Now it can go.',
+      : app.watched ? 'The avatar signed every sentence before your name went on. Now it can go.' : 'You said yes to every answer. Now it can go.',
     dropped?.length ? `It has ${questions.length} of the ${questions.length + dropped.length} questions on your form.` : '',
   ].filter(Boolean).join(' ');
   $('their-page').hidden = !app.reply;
@@ -1260,7 +1377,7 @@ function drawTheirs() {
   const lines = theirLines();
   $('theirs').replaceChildren(
     el('div', { className: 'form-head' }, el('span', {}, `Form ${app.letter.form}`), el('span', {}, 'Copy 2: theirs')),
-    el('h2', {}, app.letter.subject),
+    el('h2', {}, subjectOf(app.letter, app.typed)),
     ...lines.map((l) => {
       if (l.kind !== 'answer') return el('p', { className: `fixed part ${l.kind}` }, l.text);
       const q = app.letter.questions.find((/** @type {any} */ x) => x.id === l.q);
@@ -1268,12 +1385,12 @@ function drawTheirs() {
         el('button', { type: 'button', className: 'edit', ariaLabel: `Change: ${l.label}`, onclick: () => change(q) }, 'Change'));
     }),
   );
-  $('mail').href = `mailto:?subject=${encodeURIComponent(app.letter.subject)}&body=${encodeURIComponent(plainText(lines))}`;
+  $('mail').href = `mailto:?subject=${encodeURIComponent(subjectOf(app.letter, app.typed))}&body=${encodeURIComponent(plainText(lines))}`;
 }
 
 $('copy').onclick = async () => {
   try {
-    await navigator.clipboard.writeText(`${app.letter.subject}\n\n${plainText(theirLines())}`);
+    await navigator.clipboard.writeText(`${subjectOf(app.letter, app.typed)}\n\n${plainText(theirLines())}`);
     $('copy').textContent = 'Copied';
   } catch { $('copy').textContent = 'Select the letter and copy it'; }
   setTimeout(() => { $('copy').textContent = 'Copy the letter'; }, 2200);
@@ -1288,13 +1405,15 @@ $('more').onclick = () => {
 
 $('want-rights').onchange = () => { app.rights = $('want-rights').checked; save(); drawPaper(); };
 $('want-how').onchange = () => { app.how = $('want-how').checked; save(); drawPaper(); };
-$('want-reply').onchange = () => { app.linking = addLink(); };
+$('want-reply').onchange = () => {
+  const job = (app.linking = addLink().finally(() => { if (app.linking === job) app.linking = null; }));
+};
 async function addLink() {
   $('reply-error').textContent = '';
   app.reply = null;
   if ($('want-reply').checked) {
     try {
-      const res = await fetch('/api/letters', { method: 'POST', signal: AbortSignal.timeout(8000), body: JSON.stringify({ form: app.letter.form, subject: app.letter.subject, from: app.typed.name }) });
+      const res = await fetch('/api/letters', { method: 'POST', signal: AbortSignal.timeout(8000), body: JSON.stringify({ form: app.letter.form, subject: subjectOf(app.letter, app.typed), from: app.typed.name }) });
       if (!res.ok) throw new Error();
       const made = await res.json();
       if ($('want-reply').checked) app.reply = made;
@@ -1373,5 +1492,9 @@ document.addEventListener('keydown', (e) => {
   if (!inView('work') || e.repeat || e.metaKey || e.ctrlKey || e.altKey || /^(TEXTAREA|INPUT)$/.test(at.tagName)) return;
   if (e.key === ' ' && at.closest('button, a, video')) return; // Space belongs to what has the focus
   const button = [...$('actions').children].find((b) => b.dataset.key && b.dataset.key === e.key.toLowerCase());
-  if (button) { e.preventDefault(); button.click(); }
+  if (!button) return;
+  e.preventDefault();
+  // Reaching for the space bar can start the reading by itself. That press meant "start", not "done".
+  if (app.phase === 'signing' && performance.now() - began < NEW_MS) return;
+  button.click();
 });
