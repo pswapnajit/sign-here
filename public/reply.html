@@ -20,9 +20,11 @@
       <fieldset class="pick"><legend>What is your answer?</legend><div id="choices"></div></fieldset>
       <label class="field"><span>Details, in plain English</span><textarea name="text" rows="5" maxlength="600" placeholder="Who, what day, what time, where"></textarea></label>
       <label class="field"><span>Your name or office</span><input name="by" maxlength="80" autocomplete="organization"></label>
+      <p class="note">They will see your reply in English and in ASL. Short sentences work best.</p>
+      <p class="note">Your words go to Sign-Speak, the company whose AI signs them. Their terms let them keep the words and use them to improve their AI.</p>
+      <label class="check"><input type="checkbox" id="agree"> <span>I agree to Sign-Speak's <a href="https://www.sign-speak.com/legal/customer" target="_blank" rel="noopener">user agreement</a> and <a href="https://www.sign-speak.com/legal/privacy" target="_blank" rel="noopener">privacy policy</a>.</span></label>
       <p class="error" id="error" role="alert"></p>
       <button class="big go" type="submit">Send my reply</button>
-      <p class="note">They will see your reply in English and in ASL. Short sentences work best.</p>
     </form>
   </main>
   <script type="module" src="/reply.js"></script>

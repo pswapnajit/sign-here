@@ -174,6 +174,9 @@ const scenarios = {
     await office.fill('[name=text]', 'Dana will be there at 1:45 pm.');
     await office.fill('[name=by]', 'Front desk');
     await office.click('text=Send my reply');
+    check('the office agrees before its words go anywhere', (await office.textContent('#error')).includes('Please agree') && await office.isVisible('#form'));
+    await office.check('#agree');
+    await office.click('text=Send my reply');
     check('the office can answer', await office.waitForSelector('text=Sent. Thank you.').then(() => true, () => false));
     await office.close();
     check('and the answer arrives', await page.waitForSelector('#replies .reply', { timeout: 20_000 }).then(() => true, () => false), await page.textContent('#replies').catch(() => ''));
@@ -279,6 +282,9 @@ const scenarios = {
     const { page, check, phase } = p;
     await p.set({ mockSaid: [...said] });
     await page.click('#demo-go');
+    check('nothing starts without the ticked box', await page.evaluate(() => document.body.dataset.view === 'home' && document.activeElement.id === 'demo-agree' && mockCalls.length === 0 && /Please agree/.test(document.getElementById('demo-error').textContent)));
+    await page.check('#demo-agree');
+    await page.click('#demo-go');
     const at = Date.now();
     check('one press starts it', await phase('ask'));
     await page.waitForFunction(() => /Thursday/.test(document.getElementById('caption').textContent), null, { timeout: 60_000 });
@@ -297,6 +303,7 @@ const scenarios = {
     const p = await visit(chrome, 'sample signer misread twice', { clips: true });
     const { page, check, phase } = p;
     await p.set({ mockSaid: ['I like turtles.', 'I like turtles.', 'I like turtles.', 'I like turtles.'], mockReply: 'No.' });
+    await page.check('#demo-agree');
     await page.click('#demo-go');
     check('it stops and says so', await page.waitForFunction(() => document.getElementById('cue').textContent.includes('differently twice'), null, { timeout: 60_000 }).then(() => true, () => false), await p.cue());
     await p.press('Fix words');

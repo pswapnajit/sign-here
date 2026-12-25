@@ -51,6 +51,7 @@ if (film) {
   });
   await page.waitForTimeout(2500);
 }
+await page.check('#demo-agree');
 await page.click('#demo-go');
 const done = await page.waitForFunction(() => document.body.dataset.view === 'done' || ['choose', 'paused'].includes(document.getElementById('stage').dataset.phase), null, { timeout: 240_000 }).then(() => true, () => false);
 await page.waitForTimeout(film ? 4000 : 500);

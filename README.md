@@ -45,7 +45,7 @@ Sign Here closes that loop. The English goes back into ASL before it counts.
 
 ## Privacy
 
-- Your live video goes from your browser to Sign-Speak, and so do the words that the avatar signs. Their terms let them keep both. You agree to those terms before anything is sent.
+- Your live video goes from your browser to Sign-Speak, and so do the words that the avatar signs. Their terms let them keep both. You agree to those terms before anything is sent, also when you type and when you only watch the sample signer. An office agrees before it replies, because the avatar signs its words.
 - For the second reading, a copy of each clip passes through this site's server on its way to Sign-Speak. The server does not save it, and asks Sign-Speak to delete the file as soon as it was read.
 - Your own clips stay in the browser tab and are gone when you close it. The words of your letter stay in your browser.
 - If you add a reply link, the server keeps the subject, your name and the replies for 30 days.

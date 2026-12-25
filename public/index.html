@@ -31,8 +31,10 @@
         <h1 id="home-title">Before your name goes on English, see it in ASL.</h1>
         <p class="lede">Sign Here asks each question in ASL. You sign the answer. It writes the English, signs it back to you, and waits for your yes.</p>
         <div class="demo" id="demo" hidden>
+          <label class="check"><input type="checkbox" id="demo-agree"> <span>I agree to Sign-Speak's <a href="https://www.sign-speak.com/legal/customer" target="_blank" rel="noopener">user agreement</a> and <a href="https://www.sign-speak.com/legal/privacy" target="_blank" rel="noopener">privacy policy</a>.</span></label>
           <button class="big flagged" id="demo-go" type="button">Watch a sample signer do it</button>
-          <p class="tag">No camera needed. It fills in a letter by itself, live, in about two minutes. By pressing it you agree to Sign-Speak's <a href="https://www.sign-speak.com/legal/customer" target="_blank" rel="noopener">user agreement</a> and <a href="https://www.sign-speak.com/legal/privacy" target="_blank" rel="noopener">privacy policy</a>.</p>
+          <p class="error" id="demo-error" role="alert"></p>
+          <p class="tag">No camera needed. An AI avatar's signing goes to Sign-Speak, live, and a letter fills itself in. It takes about two minutes.</p>
         </div>
         <h2 class="pick-one">Or do your own</h2>
         <div class="cards" id="cards"></div>

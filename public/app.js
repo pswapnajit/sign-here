@@ -79,11 +79,18 @@ for (const box of /** @type {NodeListOf<HTMLElement>} */ (document.querySelector
   box.append(button, video);
 }
 
+/** Nothing goes to Sign-Speak before this box is ticked: not the camera, not typed words, not the sample signer. */
+const AGREE = "Please agree to Sign-Speak's user agreement and privacy policy first.";
+
 /** One press: a sample signer fills in a whole letter by itself, through the live reading. */
 const DEMO = { ...LETTERS[0], questions: LETTERS[0].questions.filter((q) => !q.optional) };
 const demoReady = mock || DEMO.questions.every((q) => clips.sample[`${DEMO.id}-${q.id}`]);
 $('demo').hidden = !demoReady;
 $('demo-go').onclick = () => {
+  const agreed = $('demo-agree').checked;
+  $('demo-error').textContent = agreed ? '' : AGREE;
+  $('demo-agree').setAttribute('aria-invalid', String(!agreed));
+  if (!agreed) return $('demo-agree').focus();
   Object.assign(app, { letter: DEMO, answers: {}, blobs: {}, reply: null, rights: false, auto: true, typed: { name: 'Maya Ortiz', to: 'Lakeside Community College', identity: 'Deaf' } });
   begin('sample');
 };
@@ -164,7 +171,7 @@ $('setup-form').addEventListener('submit', (/** @type {SubmitEvent} */ e) => {
     if (f.required && !app.typed[f.id]) return stop(`Please fill in: ${f.label}`, $('setup-form').elements[f.id]);
   }
   // Typed words go to Sign-Speak too, so that the avatar can sign them.
-  if (!$('agree').checked) return stop("Please agree to Sign-Speak's user agreement and privacy policy first.", $('agree'));
+  if (!$('agree').checked) return stop(AGREE, $('agree'));
   app.letter = letter;
   app.teach = $('teach').checked;
   begin(mode);
