@@ -1073,13 +1073,14 @@ async function sampleSigns() {
 }
 
 /** It knows what it signed, so it checks the English like anybody else: what does it sign now, and which button does the same? */
-function wish() {
-  const right = (/** @type {string} */ text) => !script() || compare(script(), text).agree;
+async function wish() {
   if (app.phase === 'name') return { sign: 'yes', press: signIt, button: 'Yes, put my name on it' };
+  const [q, meant] = [current(), script()];
+  const right = async (/** @type {string} */ text) => !meant || sameAnswer(q, meant, text);
   if (app.phase === 'choose') {
-    const i = app.two.findIndex(right);
+    const i = (await Promise.all(app.two.map(right))).indexOf(true);
     if (i >= 0) return { sign: ['one', 'two'][i], press: () => pick(i), button: 'This one' };
-  } else if (right(app.answers[current().id].text)) return { sign: 'yes', press: lock, button: 'Yes' };
+  } else if (await right(app.answers[q.id].text)) return { sign: 'yes', press: lock, button: 'Yes' };
   return { sign: 'no', press: again, button: 'Sign again' };
 }
 
@@ -1094,8 +1095,10 @@ const takeOver = () => (app.mode !== 'sample' ? []
   : [{ label: 'Let the sample signer go on', icon: 'go', look: 'flagged wide', on: () => { app.auto = true; app.tries = 0; sampleReplies(); } }]);
 
 async function sampleReplies() {
+  clearTimeout(soon); // the visitor may have asked for the next step just before it came by itself
   const { turn } = app;
-  const { sign } = wish();
+  const { sign } = await wish();
+  if (turn !== app.turn || !app.auto) return;
   if (sign === 'no' && ++app.tries > 1) {
     app.auto = false;
     return cue('IRIS read this differently twice. You can fix the words, or let the sample signer go on.');
@@ -1114,7 +1117,8 @@ async function pressInstead() {
   const { turn } = app;
   await wait(1600);
   if (turn !== app.turn || !app.auto) return;
-  const { press, button } = wish();
+  const { press, button } = await wish();
+  if (turn !== app.turn || !app.auto) return;
   cue(`The sample signer presses “${button}”`);
   await wait(900);
   if (turn === app.turn && app.auto) press();
@@ -1151,6 +1155,28 @@ async function readClip(/** @type {Blob} */ blob, /** @type {any} */ q, /** @typ
   return null;
 }
 
+/** @type {Map<string, Promise<boolean>>} */
+const compared = new Map();
+/**
+ * Do two readings of one answer say the same? A language model on our server
+ * knows that best. It only says yes or no, and never writes a word. If it cannot
+ * be asked, the rules in check.js decide, and they rather ask once too often.
+ */
+function sameAnswer(/** @type {any} */ q, /** @type {string} */ a, /** @type {string} */ b) {
+  if (tidy(a).toLowerCase() === tidy(b).toLowerCase()) return Promise.resolve(true);
+  const body = JSON.stringify({ ask: q.ask, a, b });
+  const told = compared.get(body) ?? fetch('/api/same', { method: 'POST', body, signal: AbortSignal.timeout(6000) })
+    .then((r) => r.json()).then(({ same }) => same, () => null)
+    .then((same) => {
+      const sure = typeof same === 'boolean';
+      const agree = sure ? same : compare(a, b).agree;
+      log('second', { type: 'comparison.completed', text: `“${a}” and “${b}”: ${agree ? 'the same' : 'not the same'}`, model: sure ? 'language model' : 'rules' });
+      return agree;
+    });
+  compared.set(body, told);
+  return told;
+}
+
 /**
  * A larger model reads the same clip and knows the question. If it disagrees,
  * the signer decides, even when the first reading already got a yes.
@@ -1159,7 +1185,7 @@ async function secondReading(/** @type {Blob} */ blob, /** @type {any} */ q, /**
   const taken = () => app.kept[q.id]?.a === a; // taken back for now, but they may keep it after all
   const still = () => (app.answers[q.id] === a || taken()) && app.phase !== 'done';
   const second = await readClip(blob, q, still);
-  if (!second?.text || !still() || compare(a.text, second.text).agree) return;
+  if (!second?.text || !still() || await sameAnswer(q, a.text, second.text) || !still()) return;
   a.second = tidy(second.text);
   if (taken()) return;
   if (a.locked) {

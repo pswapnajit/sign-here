@@ -482,8 +482,9 @@ const TURNS = [[/\bor\b/i], [/\bonly\b/i], [/\boff\b/i, /\b(?:off|out|broken)\b/
 const turned = (/** @type {string} */ a, /** @type {string} */ b) => TURNS.some(([word, other = word]) => word.test(spoken(a)) && !other.test(spoken(b)));
 
 /**
- * Two models read the same signing. Do they agree? This only decides whether
- * to ask the signer, so when in doubt it says no. One word in place of another,
+ * Two models read the same signing. Do they agree? A language model on the
+ * server knows that better, so these rules are for when it cannot be asked. They
+ * only decide whether to ask the signer, so when in doubt they say no. One word in place of another,
  * such as "sink" and "heater", is what a wrong reading looks like.
  * @param {string} first @param {string} second
  * @returns {{ agree: boolean, why: 'details' | 'not' | 'meaning' | null }}

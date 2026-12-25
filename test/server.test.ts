@@ -17,7 +17,7 @@ function setup(reply: (sent: Sent) => Response = signSpeak(), limits: Partial<En
     sent.push(one);
     return reply(one);
   }) as typeof fetch;
-  const vars = { SIGN_SPEAK_API_KEY: KEY, CALLS_PER_VISITOR: '9', CALLS_PER_DAY: '9', CALL_MINUTES: '10', CALL_MINUTES_PER_DAY: '100', CALL_MINUTES_PER_VISITOR: '100', READS_PER_VISITOR: '9', READS_PER_DAY: '9', ...limits };
+  const vars = { SIGN_SPEAK_API_KEY: KEY, CALLS_PER_VISITOR: '9', CALLS_PER_DAY: '9', CALL_MINUTES: '10', CALL_MINUTES_PER_DAY: '100', CALL_MINUTES_PER_VISITOR: '100', READS_PER_VISITOR: '9', READS_PER_DAY: '9', CHECKS_PER_VISITOR: '9', CHECKS_PER_DAY: '9', ...limits };
   const local = localDesk(Desk, vars);
   const env = { ...vars, DESK: local.namespace, ASSETS: { fetch: async (u: URL | Request) => new Response(`asset ${new URL(u instanceof Request ? u.url : u).pathname}`) } } as unknown as Env;
   const go = async (path: string, init: RequestInit & { ip?: string } = {}) => {
@@ -399,6 +399,36 @@ test('letters are forgotten after 30 days', async () => {
   await local.ring();
   assert.equal((await post(`/api/letters/${made.id}/replies`, { text: 'Late' })).status, 404);
   mock.timers.reset();
+});
+
+test('a language model only says whether two readings mean the same', async () => {
+  const put: { model: string; input: any }[] = [];
+  /** Answers one after the other. An error is a model that is busy. */
+  const model = (...answers: (string | Error)[]) => ({ run: async (name: string, input: object) => {
+    put.push({ model: name, input });
+    const next = answers.shift();
+    if (next instanceof Error) throw next;
+    return put.length % 2 ? { response: next } : { choices: [{ message: { content: next } }] };
+  } });
+  const two = { ask: 'What is broken?', a: 'The sink.', b: 'My sink\nis broken.' };
+  const ask = async (AI: any, body: object = two, limits = {}) => { const { post } = setup(undefined, { AI, ...limits }); return (await post('/api/same', body)).json(); };
+
+  assert.deepEqual(await ask(model('Same.')), { same: true });
+  assert.match(put[0].input.messages[0].content, /Answer with one word: same or different\.$/);
+  assert.equal(put[0].input.messages[1].content, 'Question: What is broken?\nA: The sink.\nB: My sink is broken.');
+  assert.deepEqual(await ask(model('different')), { same: false });
+  assert.deepEqual(await ask(model(new Error('no capacity'), 'different')), { same: false }, 'another model helps out');
+  assert.notEqual(put[2].model, put[3].model);
+  for (const odd of ['Not the same.', '', 'I cannot say.']) assert.deepEqual(await ask(model(odd, odd)), { same: null }, odd);
+  assert.deepEqual(await ask(model(new Error('no'), new Error('no'))), { same: null });
+
+  // The browser goes by its own rules, and no model is asked.
+  const before = put.length;
+  assert.deepEqual(await ask(undefined), { same: null });
+  assert.deepEqual(await ask(model('same'), { a: 'The sink.', b: '' }), { same: null });
+  assert.deepEqual(await ask(model('same'), { a: 'The sink.', b: 'x'.repeat(1501) }), { same: null }, 'half a sentence would only disagree');
+  assert.deepEqual(await ask(model('same'), two, { CHECKS_PER_VISITOR: '0' }), { same: null });
+  assert.equal(put.length, before);
 });
 
 test('feedback needs a real segment id and marks corrections as bad reads', async () => {

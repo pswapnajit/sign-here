@@ -1,4 +1,4 @@
-// Small helpers for the tools: the key, requests with retries, and job polling.
+// Small helpers for the tools: the key, requests with retries, job polling, and the language model.
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
@@ -13,6 +13,10 @@ export const SAMPLE = { avatar: 'v2-subject-1', background: 'original' };
 
 /** The avatar model that this key can use. */
 export const signer = async () => process.env.SLG_MODEL ?? (await speak('/models')).data.find((m) => /^slg/.test(m.id) && (m.status ?? 'active') === 'active')?.id;
+
+/** What the live site has at Cloudflare, through your own login there. Without one, the language model is missing and the rules decide. */
+export const cloudflare = () => import('wrangler').then((w) => w.getPlatformProxy({ configPath: join(root, 'wrangler.toml'), persist: false }))
+  .catch((e) => { console.log(`No language model: ${e.message}`); return { env: {}, dispose: async () => {} }; });
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 

@@ -29,13 +29,15 @@ const sooner = (waits) => `{ const real = window.setTimeout; const waits = ${JSO
 /**
  * Opens the site. `second` is what the careful reading returns for each question.
  * Without one, it agrees with the live reading. `hold` keeps a result back until its promise is done.
+ * `judge` is the language model: do these two say the same? Without it, the rules of the page decide.
  */
-async function visit(browser, name, { second = {}, late = 0, hold = {}, fast = false, size = { width: 1280, height: 860 }, camera = true, clips = false, peer = false, before = null } = {}) {
+async function visit(browser, name, { second = {}, late = 0, hold = {}, fast = false, size = { width: 1280, height: 860 }, camera = true, clips = false, peer = false, before = null, judge = () => null } = {}) {
   const context = await browser.newContext({ viewport: size, extraHTTPHeaders: WHO, permissions: browser === chrome && camera ? ['camera', 'clipboard-read', 'clipboard-write'] : [] });
   context.setDefaultTimeout(12_000);
   const page = await context.newPage();
   const errors = [];
   const asked = [];
+  const compared = [];
   const live = {};
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => m.type() === 'error' && !/Failed to load resource/.test(m.text()) && errors.push(m.text()));
@@ -50,6 +52,12 @@ async function visit(browser, name, { second = {}, late = 0, hold = {}, fast = f
     const text = second[q] ?? live[q] ?? 'I have a biology class at the college.';
     return route.fulfill({ json: { id: `slrtx_${q}`, status: 'completed', model: 'mock', text } }).catch(() => {});
   });
+  await page.route('**/api/same', (route) => {
+    const two = route.request().postDataJSON();
+    compared.push(two);
+    const same = judge(two);
+    return (same === 'offline' ? route.abort() : route.fulfill({ json: { same } })).catch(() => {});
+  });
   if (clips) {
     await page.route('**/clips/manifest.json', (r) => r.fulfill({ json: clips === true ? MANIFEST : clips }));
     await page.route('**/clips/*.webm', (r) => r.fulfill({ contentType: 'video/webm', body: readFileSync(dev('clip.webm')) }));
@@ -62,7 +70,7 @@ async function visit(browser, name, { second = {}, late = 0, hold = {}, fast = f
   }));
   if (fast) await page.addInitScript(() => Object.assign(globalThis, { mockSign: 150, mockSlow: 100 }));
   const p = {
-    page, errors, asked,
+    page, errors, asked, compared,
     check: (what, ok, more = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} [${name}] ${what}${more ? `  ${more}` : ''}`); ok ? good++ : bad++; },
     phase: (x, timeout = 12_000) => page.waitForFunction((y) => document.getElementById('stage').dataset.phase === y, x, { timeout }).then(() => true, () => false),
     now: () => page.evaluate(() => document.getElementById('stage').dataset.phase),
@@ -259,6 +267,28 @@ const scenarios = {
     check('the buttons still work', await phase('check') && await phase('confirm') && (await p.caption()) === first && !first.includes('chemistry'), first);
     await end(p);
   },
+  async 'a language model compares'() {
+    const second = { purpose: 'I am studying biology in college', when: 'It was every Tuesday at 2 pm', where: 'Room 241 in the science building', kind: 'I want an interpreter who comes in person, not a video' };
+    const p = await visit(chrome, 'a language model compares', { second, fast: true, judge: ({ b }) => (/studying/.test(b) ? true : /was/.test(b) ? false : 'offline') });
+    const { page, check, phase } = p;
+    const both = () => page.textContent('#second');
+    /** The second reading comes a moment later. */
+    const quiet = async (n) => { for (let i = 0; i < 80 && p.compared.length < n; i++) await page.waitForTimeout(100); await page.waitForTimeout(400); return p.compared.length === n && (await p.now()) === 'confirm'; };
+    await fillIn(p);
+    await phase('ask'); await p.sign();
+    check('other words for the same are no reason to ask', await phase('confirm') && await quiet(1), `${await p.now()}, compared ${p.compared.length}`);
+    check('the model gets the question and the two readings, nothing else', JSON.stringify(p.compared[0]) === JSON.stringify({ ask: 'What do you need the interpreter for?', a: 'I have a biology class at the college.', b: second.purpose }), JSON.stringify(p.compared[0]));
+    await p.yes();
+    await phase('ask'); await p.sign();
+    check('one small word that changes the meaning is', await phase('choose', 9000) && (await both()).includes('was every Tuesday'));
+    await page.waitForTimeout(600); await page.click('#second .option >> nth=0 >> text=This one'); await p.yes();
+    await phase('ask'); await p.sign();
+    check('without the model, the rules see another room number', await phase('choose', 9000) && (await both()).includes('241'));
+    await page.waitForTimeout(600); await page.click('#second .option >> nth=0 >> text=This one'); await p.yes();
+    await phase('ask'); await p.sign();
+    check('and they let the same thing pass', await phase('confirm') && await quiet(4), `${await p.now()}, compared ${p.compared.length}`);
+    await end(p);
+  },
   async 'late second reading'() {
     const p = await visit(chrome, 'late second reading', { second: { purpose: 'I have a chemistry test at the college' }, late: 6000 });
     const { page, check, phase } = p;
@@ -330,8 +360,8 @@ const scenarios = {
     await end(p);
   },
   async 'sample signer by itself'() {
-    const said = [SAMPLE.purpose, 'The class is on Thursday at 2 pm.', SAMPLE.when, SAMPLE.where, SAMPLE.kind];
-    const p = await visit(chrome, 'sample signer by itself', { clips: true, fast: true });
+    const said = ['I study biology in college.', 'The class is on Thursday at 2 pm.', SAMPLE.when, SAMPLE.where, SAMPLE.kind];
+    const p = await visit(chrome, 'sample signer by itself', { clips: true, fast: true, judge: ({ b }) => (b.startsWith('I study') ? true : null) });
     const { page, check, phase } = p;
     await p.set({ mockSaid: [...said] });
     await page.click('#demo-go');
@@ -340,6 +370,7 @@ const scenarios = {
     await page.click('#demo-go');
     const at = Date.now();
     check('one press starts it', await phase('ask'));
+    check('other words for the same get a YES', await page.waitForFunction(() => /signs (YES|NO)/.test(document.getElementById('cue').textContent), null, { timeout: 30_000 }).then(() => p.cue()) === 'The sample signer signs YES', await p.cue());
     await page.waitForFunction(() => /Thursday/.test(document.getElementById('caption').textContent), null, { timeout: 60_000 });
     check('people who do not sign can see what was meant', (await page.textContent('#script')).includes('on Tuesday at 2 pm'), await page.textContent('#script'));
     await p.set({ mockReply: 'No.' });

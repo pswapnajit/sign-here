@@ -10,6 +10,7 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const envFile = join(root, '.env');
 const key = existsSync(envFile) ? (readFileSync(envFile, 'utf8').match(/^SIGN_SPEAK_API_KEY=(.+)$/m)?.[1] ?? '').trim() : '';
 const { localDesk } = await import('../dev/desk.mjs');
+const { cloudflare } = await import('./speak.mjs');
 const { default: worker, Desk } = await import('../src/index.ts');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json', '.mp4': 'video/mp4', '.woff2': 'font/woff2', '.jpg': 'image/jpeg', '.png': 'image/png' };
 
@@ -35,10 +36,10 @@ async function asset(pathname, range) {
   } catch { return new Response('Not found', { status: 404 }); }
 }
 
-const vars = { SIGN_SPEAK_API_KEY: key, CALLS_PER_VISITOR: '500', CALLS_PER_DAY: '500', CALL_MINUTES: '10', CALL_MINUTES_PER_DAY: '600', CALL_MINUTES_PER_VISITOR: '600', READS_PER_VISITOR: '500', READS_PER_DAY: '500' };
+const vars = { SIGN_SPEAK_API_KEY: key, CALLS_PER_VISITOR: '500', CALLS_PER_DAY: '500', CALL_MINUTES: '10', CALL_MINUTES_PER_DAY: '600', CALL_MINUTES_PER_VISITOR: '600', READS_PER_VISITOR: '500', READS_PER_DAY: '500', CHECKS_PER_VISITOR: '500', CHECKS_PER_DAY: '500' };
 const local = localDesk(Desk, vars);
 const env = {
-  ...vars, DESK: local.namespace,
+  ...vars, DESK: local.namespace, AI: key ? (await cloudflare()).env.AI : undefined, // made-up readings need no language model
   ASSETS: { fetch: (r) => asset(new URL(r instanceof Request ? r.url : r).pathname, r instanceof Request ? r.headers.get('range') : null) },
 };
 setInterval(() => { if (local.alarm && Date.now() >= local.alarm) local.ring(); }, 5000);

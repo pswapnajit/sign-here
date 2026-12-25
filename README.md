@@ -16,9 +16,9 @@ Sign Here closes that loop. The English goes back into ASL before it counts.
 - **Your name goes on last.** The avatar also signs the sentences that you did not write. Then it asks for one more yes, and only that puts your name on the letter. If you change anything, your name comes off again.
 - **You compare ASL with ASL.** Your own recording plays in a corner of the avatar's picture while it signs the English back. One press swaps the two. "Slower" shows the sign-back again at about half the speed.
 - **A yes has to be a yes.** You can sign it. "Yes, but change Tuesday" does not count as one.
-- **Nothing changes the English after you say yes.** Each letter is a fixed template. The blanks hold exactly what you confirmed. No other AI touches them.
+- **Nothing changes the English after you say yes.** Each letter is a fixed template. The blanks hold exactly what you confirmed. No other AI writes or changes a word.
 - **Dates, times, numbers and names get a second look,** because those are costly to get wrong. If a day and its date do not fit together, the app says so. ASL does not show "he" or "she", so the app points at the one that the English picked.
-- **A second, larger model reads the same clip and knows the question.** If the two disagree, the avatar signs both, one after the other, and you sign ONE, TWO or NEITHER, or press a button. This also works after your yes, until the letter is finished: the line opens again.
+- **A second, larger model reads the same clip and knows the question.** If the two readings do not say the same, the avatar signs both, one after the other, and you sign ONE, TWO or NEITHER, or press a button. This also works after your yes, until the letter is finished: the line opens again. A language model decides only whether the two say the same. "I can't cook" and "I am not able to cook" are no reason to ask. "My baby is cold" and "My baby has a cold" are.
 - **It works with your own form.** Paste it as it is. The app finds what the form asks, and leaves out headings, instructions and the part for the office. Before you start, it shows every question that the avatar will ask, and everything that it left out.
 - **When reading fails, the app says it was the app's mistake,** and you can sign again or type.
 - **Their turn to fill in a form.** Add a reply link, and the office answers in writing. You see the answer in ASL.
@@ -43,15 +43,18 @@ Sign Here closes that loop. The English goes back into ASL before it counts.
 | All lines are busy, or the line drops | The recorded clip goes to `/sign/translations` instead, if it is shorter than a minute. If that fails too, you sign again or type |
 | You fix a word | `POST /feedback` with the correction, only if you agreed to share it |
 
+One model in the app is not Sign-Speak's. To decide whether two readings say the same, the server gives the question and both sentences to Llama 3.3 70B on Cloudflare Workers AI, or to Mistral Small 3.1 if that one is busy. The answer is one word: same or different. If neither can be reached, the rules in `check.js` decide, and they ask more often.
+
 `discourse_management` is on by default and may shorten long text to keep up with speech. Here it is off, because a shortened sign-back could hide exactly the mistakes it is meant to show.
 
 ## Privacy
 
 - Your live video goes from your browser to Sign-Speak, and so do the words that the avatar signs. Their terms let them keep both. You agree to those terms before anything is sent, also when you type and when you only watch the sample signer. An office agrees before it replies, because the avatar signs its words.
 - For the second reading, a copy of each clip passes through this site's server on its way to Sign-Speak. The server does not save it, and asks Sign-Speak to delete the file as soon as it is read, or within about 10 minutes.
+- To compare two readings of an answer, the server passes the question and both sentences to a language model at Cloudflare, which also runs the server. Cloudflare [says](https://developers.cloudflare.com/workers-ai/platform/data-usage/) that it does not keep them and does not train AI with them.
 - Your own clips stay in the browser tab and are gone when you close it. This site's server does not keep the words of your letter.
 - If you add a reply link, the server keeps the subject, your name and the replies for 30 days.
-- To limit how often one visitor can use the demo, the server counts calls, readings, corrections, links and replies for a day under a scrambled form of the internet address. The plain address is in its memory for a short time, to slow down loops, and is not stored.
+- To limit how often one visitor can use the demo, the server counts calls, readings, comparisons, corrections, links and replies for a day under a scrambled form of the internet address. The plain address is in its memory for a short time, to slow down loops, and is not stored.
 - The browser never holds a key. The server places each call, and hangs it up after 10 minutes at most.
 
 ## How it is built
@@ -59,7 +62,8 @@ Sign Here closes that loop. The English goes back into ASL before it counts.
 A Cloudflare Worker (`src/`) with one small SQLite Durable Object that keeps the counts, the open calls and the reply letters. The pages (`public/`) are plain HTML, CSS and JavaScript, with no framework and nothing loaded from other sites.
 
 - `public/lib/signcall.js`: the live call. It knows which result belongs to which question, and when a sign-back was really finished.
-- `public/lib/check.js`: finds dates, times, numbers and names, compares two readings, and decides what counts as a yes.
+- `src/judge.ts`: asks the language model whether two readings say the same. The whole prompt is in there.
+- `public/lib/check.js`: finds dates, times, numbers and names, decides what counts as a yes, and has the rules that compare two readings when the language model cannot be asked.
 - `public/lib/level.js`: one way of writing for "2 pm", "two o'clock" and "14:00", used only to compare.
 - `public/lib/forms.js`: turns a pasted form into questions.
 - `public/lib/letters.js`: the two letters, and the topics that the app does not touch.
@@ -80,7 +84,8 @@ npm test
 
 ## How it was tested
 
-- `npm test`: the letter rules, what counts as a yes, when two readings agree, the server's limits and privacy, and the live call client against a simulated server (late results, waiting room, lost lines, avatars that stop halfway). For "when two readings agree" there are also 505 sentence pairs, and for pasted forms 16 whole forms with 110 questions. AI reviewers wrote most of them before they saw the code. The rules were then improved with them, so they guard against steps back and are not a score.
+- `npm test`: the letter rules, what counts as a yes, when two readings agree, the server's limits and privacy, and the live call client against a simulated server (late results, waiting room, lost lines, avatars that stop halfway). For the rules on "when two readings agree" there are also 774 sentence pairs, and for pasted forms 30 whole forms with 190 questions. AI reviewers wrote most of them before they saw the code. The rules were then improved with them, so they guard against steps back and are not a score.
+- **A blind check of "do two readings say the same?"** Two AI agents wrote 220 new sentence pairs without seeing the code, and a third one labelled them without seeing the labels. The rules alone missed 17 of 110 misreadings, and asked without need about 67 of 110 good readings. Llama 3.3 missed 1 ("away in two weeks" and "away for two weeks") and asked without need 0 times. So the language model decides, and the rules are the backup. All of these sentences were invented. None of them is a real reading of signing.
 - `npm run e2e` (needs Playwright): whole letters in Chrome with a pretend camera, the call client over real WebRTC in Chrome and in Safari's engine, and an automatic check of 16 screens in two sizes for contrast, names for screen readers, the size of things to press, and the order of headings.
 - `npm run roundtrip`: **not run yet.** English to avatar signing to IRIS 5 and back to English, for every sample sentence and all four models. It tests the software path without filming anyone. It is not a test with Deaf signers.
 

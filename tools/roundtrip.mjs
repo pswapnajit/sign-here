@@ -7,17 +7,18 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { LETTERS } from '../public/lib/letters.js';
 import { compare, factKey, facts } from '../public/lib/check.js';
-import { job, pool, root } from './speak.mjs';
+import { sameMeaning } from '../src/judge.ts';
+import { cloudflare, job, pool, root } from './speak.mjs';
 
 const manifest = JSON.parse(readFileSync(join(root, 'public/clips/manifest.json'), 'utf8'));
 const clips = Object.entries(manifest.sample);
 const models = ['iris.5.glimpse', 'iris.5.glance', 'iris.5.view', 'iris.5.gaze'];
 const withHint = process.argv.includes('--hint');
-const hintFor = (name) => {
-  const [l, q] = name.split('-');
-  const found = LETTERS.find((x) => x.id === l)?.questions.find((x) => x.id === q);
-  return found ? `${found.hint} The question was: ${found.ask}` : undefined;
-};
+const question = (name) => LETTERS.find((l) => name.startsWith(`${l.id}-`))?.questions.find((q) => name.endsWith(`-${q.id}`));
+const hintFor = (name) => { const q = question(name); return q ? `${q.hint} The question was: ${q.ask}` : undefined; };
+// The same judge as on the live site: a language model, or the rules.
+const cloud = await cloudflare();
+const agree = async (name, a, b) => (await sameMeaning(cloud.env.AI, question(name)?.ask ?? '', a, b)) ?? compare(a, b).agree;
 
 const runs = clips.flatMap(([name, c]) => models.map((model) => ({ name, c, model })));
 const rows = await pool(runs, 4, async ({ name, c, model }) => {
@@ -27,7 +28,7 @@ const rows = await pool(runs, 4, async ({ name, c, model }) => {
     const got = (t.text ?? '').trim();
     const details = facts(c.text).map(factKey);
     const kept = facts(got).map(factKey);
-    return { name, model, said: c.text, got, agree: compare(c.text, got).agree, details: details.length, kept: details.filter((d) => kept.includes(d)).length, confidence: t.confidence, ms: t.ms };
+    return { name, model, said: c.text, got, agree: got ? await agree(name, c.text, got) : false, rules: compare(c.text, got).agree, details: details.length, kept: details.filter((d) => kept.includes(d)).length, confidence: t.confidence, ms: t.ms };
   } catch (e) { return { name, model, said: c.text, got: '', error: e.message }; }
 });
 
@@ -42,3 +43,4 @@ for (const m of models) {
 }
 if (!existsSync(join(root, 'work'))) mkdirSync(join(root, 'work'));
 writeFileSync(join(root, `work/roundtrip${withHint ? '-hint' : ''}.json`), JSON.stringify(rows, null, 1));
+await cloud.dispose();

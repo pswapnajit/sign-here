@@ -1,17 +1,22 @@
 // Sign Here: the server. It holds the Sign-Speak key, places the live calls,
-// passes clips on to be read, and keeps the reply links. It never stores video.
+// passes clips on to be read, asks whether two readings say the same, and keeps
+// the reply links. It never stores video.
 import { LETTERS } from '../public/lib/letters.js';
 import { Desk, type DeskEnv, type Letter } from './desk.ts';
+import { sameMeaning, type Judge } from './judge.ts';
 import { callAddress, speak } from './speak.ts';
 export { Desk };
 
 export interface Env extends DeskEnv {
   ASSETS: Fetcher;
   DESK: DurableObjectNamespace;
+  AI?: Judge;
   CALLS_PER_VISITOR: string;
   CALLS_PER_DAY: string;
   READS_PER_VISITOR: string;
   READS_PER_DAY: string;
+  CHECKS_PER_VISITOR: string;
+  CHECKS_PER_DAY: string;
 }
 
 /** What every live call is allowed to do. The browser cannot change it. */
@@ -37,6 +42,7 @@ export const SESSION = {
 
 const CLIP_BYTES = 15_000_000;
 const CLIP_SECONDS = 60;
+const ANSWER_LETTERS = 1500;
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
@@ -250,6 +256,15 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     const from = url.searchParams.get('file') ?? '';
     if (['completed', 'failed', 'canceled'].includes(String(t.status)) && /^file_[\w-]{4,80}$/.test(from)) ctx.waitUntil?.(desk(env, 'toss', { id: from }));
     return json({ id: t.id, status: t.status, text: t.text ?? '', confidence: t.confidence ?? null, model: t.model, segments: t.segments ?? [] });
+  }
+
+  // Two readings of one answer, in other words. Do they say the same? "null" means that the browser has to decide.
+  if (post && path === '/same') {
+    const { ask, a, b } = await fields(req);
+    const both = [a, b].map((text) => clean(text, ANSWER_LETTERS + 1));
+    if (!env.AI || both.some((text) => !text || text.length > ANSWER_LETTERS)) return json({ same: null });
+    if (!(await spend(env, req, 'check', Number(env.CHECKS_PER_VISITOR), Number(env.CHECKS_PER_DAY)))) return json({ same: null });
+    return json({ same: await sameMeaning(env.AI, clean(ask, 240), both[0], both[1]) });
   }
 
   // A correction helps IRIS read the next signer. Sent only when the signer says yes.
