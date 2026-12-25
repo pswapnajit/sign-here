@@ -118,6 +118,11 @@ button, .big { font: inherit; color: inherit; cursor: pointer; }
 .error:empty { display: none; }
 .note { font-size: 1rem; color: var(--ink-2); }
 #own-note:not(:empty) { margin-top: 12px; }
+#own-list { margin: 8px 0 0; padding-left: 1.6em; display: grid; gap: 4px; }
+#own-list:empty { display: none; }
+#own-list, #own-note, #setup-error { overflow-wrap: anywhere; }
+.not-kept { max-width: 1240px; margin: 0 auto 16px; padding: 12px 18px; border-left: 8px solid var(--flag); background: var(--paper); font-weight: 600; }
+.not-kept:empty, [data-view="home"] .not-kept, [data-view="setup"] .not-kept { display: none; }
 .row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
 .row.col { flex-direction: column; align-items: stretch; }
 .big { display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 58px; padding: 10px 24px; border: 2px solid var(--ink); border-radius: 8px; background: var(--paper); font-weight: 700; font-size: 1.12rem; text-decoration: none; text-align: center; }
@@ -128,6 +133,7 @@ button, .big { font: inherit; color: inherit; cursor: pointer; }
 .big.flagged:hover { background: #ffc61a; }
 .big.danger { color: #a3270f; border-color: #a3270f; }
 .big svg { flex: none; width: 24px; height: 24px; }
+.big > * { pointer-events: none; }
 
 /* the conversation */
 /* The gap has room for the yellow flag, so it never covers a button. */
@@ -280,7 +286,7 @@ kbd { font: 700 14px var(--type); border: 1.5px solid var(--ink-2); border-radiu
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 @media print {
   body { background: #fff; }
-  .top, .send, .done-head, .form-head, .log, .edit { display: none !important; }
+  .top, .send, .done-head, .form-head, .log, .edit, .not-kept { display: none !important; }
   .copies { display: block; }
   .paper.theirs { background: #fff; box-shadow: none; padding: 0; }
 }

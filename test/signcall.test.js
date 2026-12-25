@@ -26,7 +26,7 @@ globalThis.RTCPeerConnection = class extends EventTarget {
   async setRemoteDescription(d) { this.remote = d; }
   close() { this.closed = true; }
 };
-const { SignCall } = await import('../public/lib/signcall.js');
+const { SignCall, sentences } = await import('../public/lib/signcall.js');
 const tick = () => new Promise((r) => setImmediate(r));
 
 function dial(answer = () => new Response('answer-sdp', { status: 201 }), ticket = async () => ({ call: 'ticket', ice_servers: [{ urls: 'turn:x' }] })) {
@@ -287,6 +287,32 @@ test('a last short sentence is waited for, even if nearly all of the text is ove
   one('b', 'Help.');
   await tick();
   assert.deepEqual([done, told.length], [true, 2]);
+  mock.timers.reset();
+});
+
+test('sentences are counted as people read them', () => {
+  const one = ['Dr. Lee will be there.', 'It is at 2 p.m. on Monday.', 'It is at 2 p.m. Monday in room 4.', 'I live in Unit B near the park.', 'On Jan. 12 at 2 pm.', 'Bring food, e.g. bread.', 'Thank you',
+    'Please send it to Ms. He at the front desk.', 'Ask for Dr. Will Smith.', 'I live in Apt. B on Main St. near the park.', 'It is on Sat. Jan. 3 at noon.'];
+  const two = ['It is at 2 p.m. It is in room 214.', 'I live in Unit B. The sink leaks.', 'Ask J. R. Smith. He knows.', 'It ends at 5 P.M. Then I go.', 'He said "stop." Then he left.', 'Wait... I am here.', 'No. I can not go.',
+    'My sink is broken. it leaks every day.', 'The sink leaks. 2 windows are broken.', 'It is on Sat. Please come.'];
+  for (const t of one) assert.equal(sentences(t), 1, t);
+  for (const t of two) assert.equal(sentences(t), 2, t);
+});
+
+test('an avatar that pauses between two sentences is not taken for one that is done', async () => {
+  const { call, ch } = await live();
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const one = (/** @type {string} */ id, /** @type {string} */ text) => { ch.server({ type: 'slg.render.started', item_id: id, text }); ch.server({ type: 'slg.render.done', item_id: id, status: 'completed' }); };
+  let done;
+  // A name that nobody can count: this may be one sentence or two.
+  call.sign('Send it to Mr. B. Hall 4 is closed on Tuesday, January 12.').then((ok) => { done = ok; });
+  one('a', 'Send it to Mr. B.');
+  mock.timers.tick(3_000);
+  await tick();
+  assert.equal(done, undefined, 'still waiting');
+  one('b', 'Hall 4 is closed on Tuesday, January 12.');
+  await tick();
+  assert.equal(done, true);
   mock.timers.reset();
 });
 

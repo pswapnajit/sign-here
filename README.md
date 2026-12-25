@@ -19,7 +19,7 @@ Sign Here closes that loop. The English goes back into ASL before it counts.
 - **Nothing changes the English after you say yes.** Each letter is a fixed template. The blanks hold exactly what you confirmed. No other AI touches them.
 - **Dates, times, numbers and names get a second look,** because those are costly to get wrong. If a day and its date do not fit together, the app says so. ASL does not show "he" or "she", so the app points at the one that the English picked.
 - **A second, larger model reads the same clip and knows the question.** If the two disagree, the avatar signs both, one after the other, and you sign ONE, TWO or NEITHER, or press a button. This also works after your yes, until the letter is finished: the line opens again.
-- **It works with your own form.** Paste its lines. The app takes out numbers, boxes and instructions, shows what it leaves out, and the avatar asks the rest.
+- **It works with your own form.** Paste it as it is. The app finds what the form asks, and leaves out headings, instructions and the part for the office. Before you start, it shows every question that the avatar will ask, and everything that it left out.
 - **When reading fails, the app says it was the app's mistake,** and you can sign again or type.
 - **Their turn to fill in a form.** Add a reply link, and the office answers in writing. You see the answer in ASL.
 
@@ -60,7 +60,9 @@ A Cloudflare Worker (`src/`) with one small SQLite Durable Object that keeps the
 
 - `public/lib/signcall.js`: the live call. It knows which result belongs to which question, and when a sign-back was really finished.
 - `public/lib/check.js`: finds dates, times, numbers and names, compares two readings, and decides what counts as a yes.
-- `public/lib/letters.js`: the letters.
+- `public/lib/level.js`: one way of writing for "2 pm", "two o'clock" and "14:00", used only to compare.
+- `public/lib/forms.js`: turns a pasted form into questions.
+- `public/lib/letters.js`: the two letters, and the topics that the app does not touch.
 
 ## Run it
 
@@ -78,7 +80,7 @@ npm test
 
 ## How it was tested
 
-- `npm test`: the letter rules, what counts as a yes, when two readings agree, the server's limits and privacy, and the live call client against a simulated server (late results, waiting room, lost lines, avatars that stop halfway). For "when two readings agree" there are also 124 sentence pairs from a separate review, which was done by AI too. The rules were improved with those pairs, so they guard against steps back and are not a score.
+- `npm test`: the letter rules, what counts as a yes, when two readings agree, the server's limits and privacy, and the live call client against a simulated server (late results, waiting room, lost lines, avatars that stop halfway). For "when two readings agree" there are also 505 sentence pairs, and for pasted forms 16 whole forms with 110 questions. AI reviewers wrote most of them before they saw the code. The rules were then improved with them, so they guard against steps back and are not a score.
 - `npm run e2e` (needs Playwright): whole letters in Chrome with a pretend camera, and the call client over real WebRTC in Chrome and in Safari's engine.
 - `npm run roundtrip`: **not run yet.** English to avatar signing to IRIS 5 and back to English, for every sample sentence and all four models. It tests the software path without filming anyone. It is not a test with Deaf signers.
 

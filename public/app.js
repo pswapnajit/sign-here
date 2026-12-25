@@ -1,4 +1,5 @@
-import { LETTERS, compose, plainText, toSign, openQuestions, questionsFrom, customLetter, subjectOf, notHere, tidy, madeWith } from './lib/letters.js';
+import { LETTERS, compose, plainText, toSign, openQuestions, customLetter, subjectOf, notHere, tidy, madeWith } from './lib/letters.js';
+import { questionsFrom, TOO_LONG } from './lib/forms.js';
 import { facts, missing, oddDay, reply, choice, compare } from './lib/check.js';
 import { SignCall } from './lib/signcall.js';
 import { openCamera, blankStream, SampleSigner, Tape, filmAvatar } from './lib/camera.js';
@@ -34,7 +35,7 @@ const app = {
  * `extras`: they chose what else goes on it. `signed`: their name is on it. `mine`: this is the letter saved in this browser.
  */
 function blank() {
-  return { answers: {}, blobs: {}, drafts: {}, kept: {}, mine: false, reply: null, rights: false, how: false, extras: false, signed: false, watched: false, skipped: false, shown: new Set() };
+  return { id: crypto.randomUUID(), answers: {}, blobs: {}, drafts: {}, kept: {}, mine: false, reply: null, rights: false, how: false, extras: false, signed: false, watched: false, skipped: false, shown: new Set() };
 }
 /** @type {{ ask: Record<string, any>, ui: Record<string, any>, sample: Record<string, any> }} */
 const clips = await fetch('/clips/manifest.json').then((r) => (r.ok ? r.json() : null)).catch(() => null) ?? { ask: {}, ui: {}, sample: {} };
@@ -133,13 +134,14 @@ $('resume').onclick = () => {
   const now = stored();
   const letter = letterOf(now);
   if (!letter) return offerResume();
-  const { typed, answers, reply, rights, how, extras, signed, watched } = now;
-  Object.assign(app, blank(), { letter, typed, answers, reply, rights, how, extras, signed, watched, mine: true });
+  const { id, typed, answers, reply, rights, how, extras, signed, watched } = now;
+  Object.assign(app, blank(), { id, letter, typed, answers, reply, rights, how, extras, signed, watched, mine: true });
   signed && !openQuestions(letter, answers).length ? done() : setup(letter);
 };
 offerResume();
 addEventListener('storage', () => {
   app.mine = false; // another tab wrote it, so what is kept is not the letter on this page
+  if (inView('work') || inView('done')) tellKept();
   offerResume();
 });
 
@@ -149,15 +151,26 @@ async function repliesTo(/** @type {{ id: string, key: string }} */ { id, key })
   return /** @type {any[]} */ ((await res.json()).replies ?? []);
 }
 
+/** Why the letter on this page is not the one that this browser keeps, if that is so. */
+function unkept() {
+  const kept = stored();
+  if (app.mode === 'sample' || app.mine || !Object.keys(kept?.answers ?? {}).length) return '';
+  return kept.id === app.id ? 'This letter is also open in another tab. The answers there are newer, so the ones here are not kept.' : 'There is another letter in another tab, and this browser keeps only one. This one is not kept.';
+}
+function tellKept(why = unkept()) {
+  const then = `${app.signed ? 'Print or copy it' : 'Finish it'} before you close this tab.${app.reply ? ' An answer to your link can only be seen while this tab is open.' : ''}`;
+  $('not-kept').textContent = why && `${why} ${then}`;
+  return Boolean(why);
+}
 function save() {
-  if (app.mode === 'sample') return; // a demo must not replace somebody's own letter
-  const { letter, typed, reply, rights, how, extras, signed, watched } = app;
+  if (app.mode === 'sample' || tellKept()) return; // a demo must not replace somebody's own letter, and an old tab must not replace a newer one
+  const { id, letter, typed, reply, rights, how, extras, signed, watched } = app;
   const answers = Object.fromEntries(Object.entries(app.answers).filter(([, a]) => /** @type {any} */ (a).locked || /** @type {any} */ (a).skipped));
   const own = letter.id === 'custom' ? { questions: letter.questions, dropped: letter.dropped } : {};
   try {
-    localStorage.setItem(SAVED, JSON.stringify({ letterId: letter.id, ...own, typed, answers, reply, rights, how, extras, signed, watched }));
+    localStorage.setItem(SAVED, JSON.stringify({ id, letterId: letter.id, ...own, typed, answers, reply, rights, how, extras, signed, watched }));
     app.mine = true;
-  } catch { /* private window: the letter still works, it just is not kept */ }
+  } catch { tellKept('This browser does not let me keep your letter.'); } // a private window, or a full disk. The letter still works.
 }
 
 /* ---------- setup ---------- */
@@ -198,9 +211,11 @@ document.addEventListener('click', (e) => {
 
 /** What a pasted form becomes, before anything starts. */
 $('own-text').oninput = () => {
-  const { questions, orders } = questionsFrom($('own-text').value);
+  const { questions, orders, dropped } = questionsFrom($('own-text').value);
   const n = questions.length;
-  $('own-note').textContent = n ? `${n} question${n > 1 ? 's' : ''}.${orders.length ? ` I leave this out: ${orders.map((l) => `“${l.slice(0, 60)}”`).join(', ')}` : ''}` : '';
+  const list = (/** @type {string[]} */ lines) => lines.map((l) => `“${l.length > 60 ? `${l.slice(0, 57).trim()}…` : l}”`).join(', ');
+  $('own-list').replaceChildren(...questions.map((q) => el('li', {}, q.ask)));
+  $('own-note').textContent = $('own-text').value.length > TOO_LONG ? 'This is too long for me. Please paste only the form.' : n || orders.length ? [`${n || 'No'} question${n === 1 ? '' : 's'}.`, dropped.length && `These do not fit: ${list(dropped)}`, orders.length && `I leave this out: ${list(orders)}`].filter(Boolean).join(' ') : '';
 };
 
 $('setup-form').addEventListener('submit', (/** @type {SubmitEvent} */ e) => {
@@ -218,10 +233,11 @@ $('setup-form').addEventListener('submit', (/** @type {SubmitEvent} */ e) => {
   let letter = app.letter;
   if (!$('own').hidden) {
     const box = $('own-text');
+    if (box.value.length > TOO_LONG) return stop('This is too long for me. Please paste only the form.', box);
     const { questions, refused: about, dropped, long } = questionsFrom(box.value);
     const refused = about ?? notHere(String(new FormData($('setup-form')).get('title') ?? ''));
     if (refused) return stop(`This looks like it is about ${refused}. Please ask a person or an interpreter for help with that.`, box);
-    if (!questions.length) return stop('Paste at least one question.', box);
+    if (!questions.length) return stop(box.value.trim() ? 'I do not see a question here. Put each one on a line of its own, for example “Reason for absence”.' : 'Paste at least one question.', box);
     if (long.length) return stop(`This line is too long for one question: “${long[0].slice(0, 60).trim()}…” Please make it shorter, or put each question on a line of its own.`, box);
     // Nobody should send half a form without knowing it.
     if (dropped.length && box.dataset.known !== box.value) {
@@ -242,13 +258,8 @@ $('setup-form').addEventListener('submit', (/** @type {SubmitEvent} */ e) => {
     return stop('This browser keeps one letter. Starting this one erases the other, and any answer to it. To keep it, press Back and open it. To go on, press Start again.');
   }
   app.letter = letter;
+  app.mine = true; // whatever was kept before, they have been told
   app.teach = $('teach').checked;
-  // The office sees the name that the link was made with.
-  const { reply, typed: { name: from } } = app;
-  if (reply && reply.from !== from) {
-    fetch(`/api/letters/${reply.id}`, { method: 'POST', body: JSON.stringify({ key: reply.key, from }) })
-      .then((res) => { if (res.ok) { reply.from = from; save(); } }).catch(() => {});
-  }
   begin(mode);
 });
 
@@ -468,11 +479,15 @@ function cue(/** @type {string} */ text) { $('cue').textContent = text; }
 
 /** When the buttons last changed, and where the ones before them were. */
 let began = -NEW_MS;
-/** @type {{ label: string, box: DOMRect }[]} */
+/** @type {{ label: string, key: string, box: DOMRect }[]} */
 let gone = [];
-/** A finger may already be on its way when the buttons change. A key (detail 0) does not aim at a place. */
-const tooSoon = (/** @type {MouseEvent} */ e, label = '') => e.detail > 0 && performance.now() - began < NEW_MS
-  && !gone.some(({ label: l, box }) => l === label && e.clientX >= box.left && e.clientX <= box.right && e.clientY >= box.top && e.clientY <= box.bottom);
+/**
+ * A finger may already be on its way when the buttons change. It counts if the
+ * same button was there before, or one that does the same in this step, such as
+ * "Start" and "Start reading now". A key (detail 0) does not aim at a place.
+ */
+const tooSoon = (/** @type {MouseEvent} */ e, label = '', key = '') => e.detail > 0 && performance.now() - began < NEW_MS
+  && !gone.some(({ label: l, key: k, box }) => (l === label || (k && k === key)) && e.clientX >= box.left && e.clientX <= box.right && e.clientY >= box.top && e.clientY <= box.bottom);
 const glide = () => /** @type {ScrollBehavior} */ (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
 
 /** On a small or zoomed screen the avatar may have been scrolled away, and now it is what they need to see. */
@@ -496,7 +511,7 @@ function setPhase(phase, s) {
   const before = [...$('actions').children];
   if (next || before.map((b) => b.textContent).join() !== (s.actions ?? []).map((a) => a.label).join()) {
     began = performance.now();
-    gone = before.map((b) => ({ label: b.textContent, box: b.getBoundingClientRect() }));
+    gone = before.map((b) => ({ label: b.textContent, key: next ? '' : b.dataset.key, box: b.getBoundingClientRect() }));
   }
   stage.dataset.phase = phase;
   stage.dataset.look = s.look ?? stage.dataset.look;
@@ -515,14 +530,26 @@ function setPhase(phase, s) {
   $('script').hidden = !given;
   $('script').textContent = `The sample signer was given this to sign: “${given}”`;
   $('keys').replaceChildren(...(s.keys ?? []));
-  $('actions').replaceChildren(...(s.actions ?? []).map((a) => el('button', {
-    type: 'button', className: `big ${a.look ?? ''}`, html: `${a.icon ? icon(a.icon) : ''}<span>${a.label}</span>`, data: { key: a.key ?? '' },
-    onclick: (/** @type {MouseEvent} */ e) => {
-      if (tooSoon(e, a.label)) return;
-      if (a.manual) app.auto = false;
-      a.on();
-    },
-  })));
+  // A button that goes on doing the same stays where it is, so a finger that is already down on it counts.
+  const row = $('actions');
+  const old = /** @type {HTMLElement[]} */ ([...row.children]);
+  const buttons = (s.actions ?? []).map((a) => {
+    const at = old.findIndex((b) => b.textContent === a.label || (!next && a.key && b.dataset.key === a.key));
+    const [b] = at < 0 ? [el('button', { type: 'button' })] : old.splice(at, 1);
+    if (b.textContent !== a.label) b.innerHTML = `${a.icon ? icon(a.icon) : ''}<span>${a.label}</span>`;
+    Object.assign(b, {
+      className: `big ${a.look ?? ''}`,
+      onclick: (/** @type {MouseEvent} */ e) => {
+        if (tooSoon(e, a.label, a.key)) return;
+        if (a.manual) app.auto = false;
+        a.on();
+      },
+    });
+    b.dataset.key = a.key ?? '';
+    return b;
+  });
+  for (const b of old) b.remove();
+  buttons.forEach((b, i) => { if (row.children[i] !== b) row.insertBefore(b, row.children[i] ?? null); });
   if (held && (!held.isConnected || held.closest('[hidden]'))) ([...$('actions').children].find((b) => b.textContent === label) ?? $('cue')).focus({ preventScroll: true });
   if (next && ['ask', 'check', 'choose', 'rest', 'name'].includes(phase)) avatarInView(); // the same step drawn again must not pull anybody away from the letter
 }
@@ -877,14 +904,14 @@ function details(/** @type {string} */ text, /** @type {any} */ q) {
   const found = facts(text, /\b(?:who|whose|name)\b/i.test(q.ask));
   const lack = missing(text, q.needs);
   const odd = oddDay(text);
-  const person = text.match(/\b(?:he|she|him|her|his|hers)\b/i)?.[0];
-  const chips = [...found.map((f) => f.text.replace(/\.$/, '')), ...(person ? [person] : [])];
+  const people = [...new Map([...text.matchAll(/\b(?:he|she|him|her|his|hers)\b/gi)].map(([w]) => [w.toLowerCase(), w])).values()];
+  const chips = [...found.map((f) => f.text.replace(/\.$/, '')), ...people];
   $('chips').replaceChildren();
   if (chips.length) $('chips').append('Look closely at:', ...chips.map((c) => el('span', { className: 'chip' }, c)));
   if (odd) $('chips').append(el('b', {}, `${odd} Is the day right?`));
   if (lack) $('chips').append(el('span', {}, `I do not see ${lack}. You can fix the words or sign it again.`));
-  if (person) $('chips').append(el('span', {}, `ASL does not show “he” or “she”. English has to pick one.`));
-  return odd ? 'day' : lack ? 'when' : person ? 'person' : '';
+  if (people.length) $('chips').append(el('span', {}, `ASL does not show “he” or “she”. English has to pick one.`));
+  return odd ? 'day' : lack ? 'when' : people.length ? 'person' : '';
 }
 
 /** What each of these steps asks. */
@@ -1372,6 +1399,16 @@ function signIt() {
   setTimeout(() => { if (turn === app.turn) done(); }, 1700);
 }
 
+/** The office sees the name that the link was made with. Once a letter is finished, its name goes there, too. */
+async function renameLink() {
+  const { reply, typed: { name: from } } = app;
+  if (!reply || reply.from === from || app.mode === 'sample') return;
+  const res = await fetch(`/api/letters/${reply.id}`, { method: 'POST', body: JSON.stringify({ key: reply.key, from }) }).catch(() => null);
+  if (!res?.ok || app.reply !== reply) return; // the next time this letter is opened, it tries again
+  reply.from = from;
+  save();
+}
+
 function done() {
   if (!app.signed || hole() >= 0) return app.mode ? finish() : setup(app.letter);
   settle();
@@ -1404,6 +1441,7 @@ function done() {
     el('p', { className: 'note' }, 'Sign Here does not keep these clips. They are in this browser tab and disappear when you close it.'),
   ] : []));
   show('done');
+  renameLink();
   pollReplies();
 }
 
@@ -1462,7 +1500,7 @@ async function addLink() {
 }
 $('again').onclick = () => { $('erase').hidden = false; $('again').hidden = true; $('erase-no').focus(); };
 $('erase-no').onclick = () => { $('erase').hidden = true; $('again').hidden = false; $('again').focus(); };
-$('erase-yes').onclick = () => { if (app.mode !== 'sample') try { localStorage.removeItem(SAVED); } catch {} location.href = '/'; };
+$('erase-yes').onclick = () => { if (app.mode !== 'sample' && stored()?.id === app.id) localStorage.removeItem(SAVED); location.href = '/'; };
 
 let polling = 0;
 async function pollReplies() {

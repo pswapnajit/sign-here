@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { facts, missing, reply, choice, compare, oddDay } from '../public/lib/check.js';
+import { level } from '../public/lib/level.js';
 
 const kinds = (t) => facts(t).map((f) => `${f.kind}:${f.text}`);
 
@@ -13,6 +14,7 @@ test('finds the details that are costly to get wrong', () => {
   assert.deepEqual(kinds("It's at three o'clock."), ["time:three o'clock"]);
   assert.deepEqual(kinds('From 2 to 4 on Friday.'), ['time:2', 'time:4', 'date:Friday']);
   assert.deepEqual([kinds('It is at 2.'), kinds('It takes 2 hours.')], [['time:2'], ['number:2 hours']]);
+  assert.deepEqual([kinds('It is on the 12th of January.'), kinds('The first of March'), kinds('The 2 may come.')], [['date:12th of January'], ['date:first of March'], ['number:2']]);
 });
 
 test('a day that does not fit its date is noticed', () => {
@@ -21,6 +23,22 @@ test('a day that does not fit its date is noticed', () => {
   assert.equal(oddDay('It started on Sunday, December 21.', today), 'December 21 is a Monday.');
   assert.equal(oddDay('Monday, March 2, 2027', today), 'March 2, 2027, is a Tuesday.');
   for (const t of ['The class is on Tuesday, January 12.', 'It started on Monday, December 21.', 'Friday, Jan. 1', 'Monday, February 30', 'On Tuesday.', 'January 12', '']) assert.equal(oddDay(t, today), null, t);
+  // One day too early is the weekday of last year. That is a slip, not another year.
+  for (const t of ['Monday, January 12', 'It is on Monday, January 12, at 2 pm.', 'Monday the 12th of January', 'Mon, Jan 12', 'January 12 (Monday)', 'Monday, 1/12', 'Monday 12 January']) assert.equal(oddDay(t, today), 'January 12 is a Tuesday.', t);
+  // Half a year away it may be either year, and what has started is in the past.
+  for (const t of ['Friday, July 3', 'Saturday, July 3', 'It started on Friday, March 6.', 'Tuesday, January 12, Thursday, January 14']) assert.equal(oddDay(t, today), null, t);
+  assert.equal(oddDay('He was absent on Monday, January 12.', new Date(2027, 0, 20)), 'January 12 is a Tuesday.');
+});
+
+test('one way of writing numbers, times and dates', () => {
+  const pairs = {
+    'room two fourteen': 'room 214', 'twenty-five dollars': '25 dollars', '$1,200 per month': '1200 dollars a month', 'nine hundred and fifty': '950', 'one zero one': '101', 'twenty twenty seven': '2027',
+    'at two thirty': 'at 2:30', 'quarter to one': '12:45', 'half past ten': '10:30', 'at noon': 'at 12 pm', 'four in the afternoon': '4 pm', 'between 2 and 4': 'from 2 to 4',
+    'the 12th of January': 'January 12', 'Tuesday, 1/12': 'Tuesday, January 12', 'Thu, Jan 14': 'Thursday, January 14', 'January 12 (Tuesday)': 'Tuesday, January 12', '12 January 2027': 'January 12 2027',
+    'December 14 and 15': 'December 14 and December 15', 'January 12-14': 'January 12 to January 14', 'January 12, 10 to 11 am': 'January 12, 10 to 11 am', 'January 12 to 2 pm': 'January 12 to 2 pm',
+    '1/2 hour': '1/2 hour', '2 1/2 years': '2 1/2 years', '24/7': '24/7', 'The 2 may come': 'The 2 may come', "St. Mary's Hospital": "St. Mary's Hospital", '120 Main St, Apt 4 B': '120 Main Street, Apartment 4B', 'no one': 'no one',
+  };
+  for (const [from, to] of Object.entries(pairs)) assert.equal(level(from), to, from);
 });
 
 test('a name is marked in full, also at the start of an answer', () => {
@@ -32,6 +50,7 @@ test('a name is marked in full, also at the start of an answer', () => {
   // Every first word has a capital. Alone it is a name only if the question asked for one.
   assert.deepEqual([names('Rosa will pick her up.'), names('Rosa will pick her up.', true)], [[], ['Rosa']]);
   assert.deepEqual([names('My doctor is Dr. Lee.'), names('Her teacher is Ms. Brooks.'), names('She is Dana B. Brooks.')], [['Dr. Lee'], ['Ms. Brooks'], ['Dana B. Brooks']]);
+  assert.deepEqual([names('Call Dr. Patel. Ms. Brooks knows.'), names('Please call Dr. Patel. Ask Rosa Diaz.')], [['Dr. Patel', 'Ms. Brooks'], ['Dr. Patel', 'Rosa Diaz']]);
   assert.deepEqual([names('Both parents.', true), names('Science building.'), names('ASL. American Sign Language.', true)], [[], [], []]);
 });
 
@@ -44,7 +63,7 @@ test('ordinary words are not details', () => {
 test('a "when" answer without a day or a time gets a second look', () => {
   assert.equal(missing('I have a meeting with my teacher.', 'when'), 'a day or a time');
   assert.equal(missing('Next Tuesday.', 'when'), null);
-  assert.equal(missing('At noon.', 'when'), null);
+  for (const t of ['At noon.', 'The 12th of January.', 'January 1st', 'The first of January at the library', '12 January', 'Thu, Jan 12', 'As soon as possible.', 'In the evening.', 'Next month.', 'In March.']) assert.equal(missing(t, 'when'), null, t);
   assert.equal(missing('Anything at all.', undefined), null);
 });
 
@@ -53,16 +72,16 @@ test('a yes has to be nothing but a yes', () => {
 });
 
 test('yes, no and again, but only from short replies', () => {
-  for (const t of ['Yes.', 'Yes, correct.', "That's right.", 'That’s right.', 'Right.', 'Exactly.', 'Yes yes.', 'Yes, that is what I meant.']) assert.equal(reply(t), 'yes', t);
-  for (const t of ['No.', 'No, wrong.', "That's not right.", 'Wrong.', 'Not what I meant.']) assert.equal(reply(t), 'no', t);
-  for (const t of ['Again.', 'Sign it again.', 'Please repeat.']) assert.equal(reply(t), 'again', t);
+  for (const t of ['Yes.', 'Yes, correct.', "That's right.", 'That’s right.', 'Right.', 'Exactly.', 'Yes yes.', 'Yes, that is what I meant.', 'Yes, thank you.', 'It is right.', 'It is correct.']) assert.equal(reply(t), 'yes', t);
+  for (const t of ['No.', 'No, wrong.', "That's not right.", 'Wrong.', 'Not what I meant.', "It isn't right.", 'It isn’t correct.', 'That is not what I meant.']) assert.equal(reply(t), 'no', t);
+  for (const t of ['Again.', 'Sign it again.', 'Please repeat.', 'Can you sign it again?']) assert.equal(reply(t), 'again', t);
   for (const t of ['', 'I have a class on Monday.', 'Yes I have a meeting with my manager about the yearly review.']) assert.equal(reply(t), null, t);
 });
 
 test('one, two or neither, and nothing else', () => {
-  for (const t of ['One.', '1', 'First.', 'The first one.', 'Number one.', 'I meant the first one.']) assert.equal(choice(t), 'one', t);
-  for (const t of ['Two.', '2', 'Second.', 'The second one.', 'Number 2.', "It's the second one."]) assert.equal(choice(t), 'two', t);
-  for (const t of ['No.', 'Neither.', 'Neither one.', 'None.', 'Both wrong.']) assert.equal(choice(t), 'neither', t);
+  for (const t of ['One.', '1', 'First.', 'The first one.', 'Number one.', 'I meant the first one.', 'The first one, please.', 'I think the first one is right.']) assert.equal(choice(t), 'one', t);
+  for (const t of ['Two.', '2', 'Second.', 'The second one.', 'Number 2.', "It's the second one.", 'Yes, the second one is right.']) assert.equal(choice(t), 'two', t);
+  for (const t of ['No.', 'Neither.', 'Neither one.', 'None.', 'Both wrong.', 'Both are wrong.', 'Neither of them is right.']) assert.equal(choice(t), 'neither', t);
   for (const t of ['', 'Yes.', 'Both.', 'One or two.', 'I have two classes.', 'One moment.', 'At one.', 'Twelve.']) assert.equal(choice(t), null, t);
 });
 
@@ -107,6 +126,10 @@ const pairs = {
     ['Every Tuesday and Thursday at 2 pm.', 'Tuesdays and Thursdays at 2 pm.'],
     ['It is between 2 and 4 pm.', 'It is from 2 to 4 pm.'],
     ['No.', 'No, nothing else.'],
+    ['The heater stopped working on Monday.', 'The heater has been broken since Monday.'],
+    ['I have a fever and my son has a cough.', 'My son has a cough and I have a fever.'],
+    ['My name is Rosa Diaz.', 'I am Rosa Diaz.'],
+    ['Please call me right away.', 'Call me now, please.'],
     ['Yes.', 'Yeah.'],
   ]],
   'something the signer has to decide': [false, [
@@ -154,6 +177,10 @@ const pairs = {
     ['Her teacher is Mr. Brooks.', 'Her teacher is Mrs. Brooks.'],
     ['Yes, he can go.', 'No, he can go.'],
     ['She has a fever.', 'She has a fever and a cough.'],
+    ['My son was sick.', 'I was sick.'],
+    ['Two adults and three children.', 'Three adults and two children.'],
+    ['I have a fever and my son has a cough.', 'My son has a fever and I have a cough.'],
+    ['My left ear hurts.', 'My right ear hurts.'],
     // One reading lost more than half of it.
     ['I have a class.', 'I have a class at the college with my friend and then a test.'],
   ]],

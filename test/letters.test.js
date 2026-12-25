@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { LETTERS, compose, plainText, toSign, openQuestions, questionsFrom, customLetter, subjectOf, notHere, tidy, RIGHTS_LINE, madeWith } from '../public/lib/letters.js';
+import { LETTERS, compose, plainText, toSign, openQuestions, customLetter, subjectOf, notHere, tidy, RIGHTS_LINE, madeWith } from '../public/lib/letters.js';
+import { questionsFrom } from '../public/lib/forms.js';
 
 const interpreter = LETTERS.find((l) => l.id === 'interpreter');
 const typed = { name: 'Maya Ortiz', to: 'Lakeside Community College', identity: 'Deaf' };
@@ -38,49 +39,6 @@ test('tidy only touches the edges', () => {
   assert.equal(tidy(''), '');
 });
 
-test('pasted lines become questions', () => {
-  const { questions, refused, dropped } = questionsFrom('1. Reason for absence: ______\n2) When will your child return?\n\n- Teacher name');
-  assert.equal(refused, null);
-  assert.deepEqual(dropped, []);
-  assert.deepEqual(questions.map((q) => q.label), ['Reason for absence', 'When will your child return?', 'Teacher name']);
-  assert.equal(questions[0].ask, 'Please tell me: reason for absence.');
-  assert.equal(questions[1].ask, 'When will your child return?');
-  assert.equal(questions[1].needs, 'when');
-  assert.equal(customLetter(questions).questions.length, 3);
-});
-
-test('a pasted line is asked in full, and its label ends with a whole word', () => {
-  const ask = (/** @type {string} */ line) => questionsFrom(line).questions[0].ask;
-  const line = 'Please describe any changes at home or at school that may affect how your child learns this year';
-  const { questions, long } = questionsFrom(line);
-  assert.equal(questions[0].ask, `Please tell me: ${line.replace('P', 'p')}.`);
-  assert.equal(questions[0].label, 'Please describe any changes at home or at school that may affect how your child…');
-  assert.deepEqual(long, []);
-  // Forms often leave out the question mark.
-  assert.deepEqual(['Does your child have allergies', 'Who can pick up your child.', 'What is the best way to reach you:'].map(ask), ['Does your child have allergies?', 'Who can pick up your child?', 'What is the best way to reach you?']);
-  assert.deepEqual(['IEP meeting date', 'Name of doctor, if any.'].map(ask), ['Please tell me: IEP meeting date.', 'Please tell me: name of doctor, if any.']);
-});
-
-test('a whole paragraph is not a question', () => {
-  const paragraph = 'We want to know more about your child. '.repeat(7).trim();
-  assert.deepEqual(questionsFrom(`${paragraph}\nTeacher name`).long, [paragraph]);
-});
-
-test('a printed form loses its numbers, boxes and blanks', () => {
-  const asks = (/** @type {string} */ text) => questionsFrom(text).questions.map((q) => q.ask);
-  assert.deepEqual(asks("STUDENT'S NAME: ________ Grade: ____"), ["Please tell me: student's name.", 'Please tell me: grade.']);
-  assert.deepEqual(asks('(4) Did your child see a doctor? Yes / No'), ['Did your child see a doctor?']);
-  assert.deepEqual(asks('Will your child ride the bus?  \u2610 Yes  \u2610 No'), ['Will your child ride the bus?']);
-  assert.deepEqual(asks('Reason: \u2610 Sick \u2610 Trip \u2610 Other'), ['Please tell me: reason: Sick, Trip, Other.']);
-  assert.deepEqual(asks('a) Reason for absence\nb. Teacher name\n\u2013 Room\nQ4: Who can we call'), ['Please tell me: reason for absence.', 'Please tell me: teacher name.', 'Please tell me: room.', 'Who can we call?']);
-});
-
-test('what a form tells people to do is not asked, and not left out in silence', () => {
-  const { questions, orders } = questionsFrom('ABSENCE FORM\nTeacher name\nDo not write below this line.\nWhen you are done, return this form.\nParent signature ________ Date ________\nReturn date\nWhen will your child return?\nWhen your child is sick, who can we call');
-  assert.deepEqual(questions.map((q) => q.label), ['Teacher name', 'Date', 'Return date', 'When will your child return?', 'When your child is sick, who can we call?']);
-  assert.deepEqual(orders, ['Absence form', 'Do not write below this line.', 'When you are done, return this form.', 'Parent signature']);
-});
-
 test('answers to a form can say which form it is, and who gets them', () => {
   const { questions } = questionsFrom('When will your child return?\nTeacher name');
   const letter = customLetter(questions);
@@ -90,13 +48,6 @@ test('answers to a form can say which form it is, and who gets them', () => {
   assert.equal(plainText(lines), 'Hello Lakeside Elementary School,\n\nWhen will your child return? On Monday.\n\nTeacher name: Dana Brooks.\n\nThank you,\nMaya Ortiz');
   assert.deepEqual(toSign(lines).slice(1, 3), ['When will your child return? On Monday.', 'Teacher name. Dana Brooks.']);
   assert.ok(!plainText(compose(letter, { name: 'Maya Ortiz' }, said)).includes('Hello'));
-});
-
-test('long lists are cut at eight, and name what is left out', () => {
-  const { questions, dropped } = questionsFrom(Array.from({ length: 11 }, (_, i) => `Question ${i + 1}?`).join('\n'));
-  assert.equal(questions.length, 8);
-  assert.deepEqual(dropped, ['Question 9?', 'Question 10?', 'Question 11?']);
-  assert.deepEqual(customLetter(questions, dropped).dropped, dropped);
 });
 
 test('the name is a line of its own, and nothing comes after it', () => {
@@ -117,7 +68,7 @@ test('topics that need a person are refused', () => {
   assert.equal(notHere('Court date'), 'a court');
   assert.equal(notHere('Amount you want to borrow'), 'a loan or credit');
   assert.equal(notHere('Call 911'), 'an emergency');
-  for (const t of ['What is broken?', 'Emergency contact', 'Emergency phone number', 'Do you play on the basketball court?', 'Who will judge the science fair?', 'Can your child borrow library books?']) assert.equal(notHere(t), null, t);
+  for (const t of ['What is broken?', 'Emergency contact', 'Emergency phone number', 'Family emergency', 'In case of emergency, who should we call?', 'Is this an emergency repair?', 'Do you play on the basketball court?', 'Who will judge the science fair?', 'Can your child borrow library books?']) assert.equal(notHere(t), null, t);
   for (const l of LETTERS) for (const q of l.questions) assert.equal(notHere(q.ask), null);
 });
 
@@ -139,6 +90,8 @@ test('an answer may mention a hospital or a court, but not an emergency, the pol
   assert.equal(notHere('I need an ambulance now.', true), 'an emergency');
   assert.equal(notHere('I have a police interview.', true), 'the police');
   assert.equal(notHere('I want to talk about a loan.', true), 'a loan or credit');
+  for (const t of ['This is an emergency.', 'I am in the emergency room.', 'I need an emergency repair.']) assert.equal(notHere(t, true), 'an emergency', t);
+  for (const t of ['We had a family emergency.', 'It is not an emergency.', 'My emergency contact is Rosa Diaz.']) assert.equal(notHere(t, true), null, t);
 });
 
 test('the avatar can sign the whole letter, and never has to spell a web address', () => {

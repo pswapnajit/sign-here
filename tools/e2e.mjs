@@ -535,12 +535,27 @@ const scenarios = {
     await page.click('text=Use my own questions');
     await page.fill('#own-text', 'ABSENCE FORM\n1. Reason for absence: ______\n2. Teacher name\nDo not write below this line.');
     check('says at once what a pasted form becomes', (await page.textContent('#own-note')) === '2 questions. I leave this out: “Absence form”, “Do not write below this line.”', await page.textContent('#own-note'));
+    check('and shows what the avatar will ask', (await page.locator('#own-list li').allTextContents()).join('|') === 'Please tell me: reason for absence.|Please tell me: teacher name.', (await page.locator('#own-list li').allTextContents()).join('|'));
     await page.fill('#own-text', Array.from({ length: 11 }, (_, i) => `${i + 1}. Question number ${i + 1}?`).join('\n'));
+    check('and what does not fit', (await page.textContent('#own-note')) === '8 questions. These do not fit: “Question number 9?”, “Question number 10?”, “Question number 11?”', await page.textContent('#own-note'));
+    await page.setViewportSize({ width: 360, height: 740 });
+    await page.fill('#own-text', `${await page.inputValue('#own-text')}\nWebsite: https://district.k12.example.org/forms/attendance/2026-2027/absence-and-late-arrival-report-for-parents-and-guardians`);
+    check('a long web address does not push the page off a phone', (await page.evaluate(() => document.documentElement.scrollWidth)) === 360, String(await page.evaluate(() => document.documentElement.scrollWidth)));
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await page.fill('#own-text', `${'Parents must read the rules of the school. '.repeat(140)}\nReason for absence\nWhen will your child return?`);
+    check('a long text is read to its end', (await page.locator('#own-list li').allTextContents()).join('|') === 'Please tell me: reason for absence.|When will your child return?', (await page.locator('#own-list li').allTextContents()).join('|'));
     await page.fill('[name=name]', 'Maya Ortiz'); await page.check('#agree');
+    // The test tool needs many seconds to type this. A real paste is done at once.
+    await page.evaluate(() => { const box = document.getElementById('own-text'); box.value = 'Reason for absence\n'.repeat(1200); box.dispatchEvent(new Event('input')); }); await start();
+    check('and a whole book is refused, not cut', [await page.textContent('#own-note'), await page.textContent('#setup-error')].every((t) => t.includes('too long for me')), await page.textContent('#setup-error'));
+    await page.fill('#own-text', Array.from({ length: 11 }, (_, i) => `${i + 1}. Question number ${i + 1}?`).join('\n')); await page.waitForTimeout(520);
     const form = await page.inputValue('#own-text');
-    await page.fill('#own-text', 'We want to know more about your child. '.repeat(7));
+    await page.fill('#own-text', 'Does your child need more help at school? '.repeat(7));
     await start();
     check('a paragraph is not a question', (await page.textContent('#setup-error')).includes('too long for one question'), await page.textContent('#setup-error'));
+    await page.fill('#own-text', 'ABSENCE FORM\nUse black ink only.'); await page.waitForTimeout(520);
+    await start();
+    check('a form without a question says so', (await page.textContent('#setup-error')).includes('do not see a question') && (await page.textContent('#own-note')).startsWith('No questions.'), await page.textContent('#setup-error'));
     await page.fill('#own-text', form); await page.waitForTimeout(520);
     await start();
     check('a form that is too long says what would be left out', (await page.textContent('#setup-error')).includes('Question number 9?; Question number 10?; Question number 11?') && (await page.evaluate(() => document.body.dataset.view)) === 'setup', await page.textContent('#setup-error'));
@@ -575,6 +590,14 @@ const scenarios = {
     check('a press after a look at it is', await phase('locked'));
     await phase('ask'); await p.answer(); await p.live(); await page.waitForTimeout(520);
     const start = await p.place('Start reading now');
+    await page.evaluate(() => mockCall.lose()); await page.mouse.click(...start);
+    check('a press on "Start reading now" counts, even if the line drops at that moment', await phase('signing', 1500), `${await p.now()} ${await page.textContent('#actions')}`);
+    await p.press('Start over'); await phase('listen'); await p.live(); await page.waitForTimeout(520);
+    await page.mouse.move(...start); await page.mouse.down();
+    await page.evaluate(() => mockCall.lose()); await page.waitForFunction(() => /^Start$/.test(document.querySelector('#actions button')?.textContent ?? ''));
+    await page.mouse.up();
+    check('so does a finger that was already down when the button changed', await phase('signing', 1500), `${await p.now()} ${await page.textContent('#actions')}`);
+    await p.press('Start over'); await phase('listen'); await p.live(); await page.waitForTimeout(520);
     await p.move(true); await phase('signing'); await page.mouse.click(...start);
     await page.waitForTimeout(400);
     check('an arm that reaches for "Start" is movement, and that press does not stop the reading', (await p.now()) === 'signing', await p.now());
@@ -641,6 +664,45 @@ const scenarios = {
     check('which stays true while the page is open', await page.waitForFunction(() => document.getElementById('resume').hidden, null, { timeout: 3000 }).then(() => true, () => false));
     await end(p);
   },
+  async 'two letters in two tabs'() {
+    const p = await visit(chrome, 'two letters in two tabs', { fast: true });
+    const { page, check, phase } = p;
+    const kept = () => page.evaluate(() => JSON.parse(localStorage.getItem('sign-here:1')));
+    await fillIn(p, 'type'); await phase('fix', 15_000);
+    await page.fill('#fixer-text', 'A job interview'); await p.press('Check it in ASL'); await p.yes(); await phase('fix', 15_000);
+    check('the first letter is kept', (await kept()).letterId === 'interpreter' && !(await page.textContent('#not-kept')));
+    const tab = await page.context().newPage();
+    await tab.addInitScript(() => Object.assign(globalThis, { mockSign: 150, mockSlow: 100 }));
+    await tab.goto(`${base}/?dev=mock`);
+    await tab.evaluate(saved({ id: 'another', letterId: 'repair', answers: { broken: { text: 'The sink.', locked: true } }, signed: false }));
+    await page.fill('#fixer-text', 'On Monday at noon'); await p.press('Check it in ASL'); await p.yes(); await phase('fix', 15_000);
+    check('a letter from another tab is never replaced in silence', (await kept()).letterId === 'repair' && (await page.textContent('#not-kept')).includes('This one is not kept') && await page.locator('#not-kept').isVisible(), `${(await kept()).letterId} ${await page.textContent('#not-kept')}`);
+    check('and the one on this page goes on', (await p.locked()) === 2);
+    await page.emulateMedia({ media: 'print' });
+    check('the note is not printed', await page.locator('#not-kept').isHidden());
+    await page.emulateMedia({ media: null });
+    await tab.evaluate(() => localStorage.clear());
+    await page.fill('#fixer-text', 'Room 214'); await p.press('Check it in ASL'); await p.yes(); await phase('fix', 15_000);
+    check('it is kept again once the other one is gone', (await kept()).letterId === 'interpreter' && Object.keys((await kept()).answers).length === 3 && await page.locator('#not-kept').isHidden());
+    // Now the same letter is open twice, and the other tab is the newer one.
+    await tab.goto(`${base}/?dev=mock`); await tab.click('text=Continue my letter');
+    await tab.check('#agree'); await tab.click('button[value=type]'); await tab.waitForFunction(() => document.getElementById('stage').dataset.phase === 'fix'); await tab.waitForTimeout(540);
+    await tab.fill('#fixer-text', 'About one hour'); await tab.click('#actions >> text=Check it in ASL'); await tab.waitForFunction(() => document.getElementById('stage').dataset.phase === 'confirm'); await tab.waitForTimeout(540);
+    await tab.click('#actions >> text=Yes, that is what I mean'); await tab.waitForFunction(() => Object.keys(JSON.parse(localStorage.getItem('sign-here:1')).answers).length === 4);
+    check('an older copy of the same letter says that it is one', (await page.textContent('#not-kept')).includes('also open in another tab'), await page.textContent('#not-kept'));
+    await page.fill('#fixer-text', 'Two hours'); await p.press('Check it in ASL'); await p.yes(); await page.waitForTimeout(400);
+    check('and never replaces the newer one', Object.values((await kept()).answers).some((a) => a.text === 'About one hour.') && !Object.values((await kept()).answers).some((a) => a.text === 'Two hours.'), JSON.stringify(Object.values((await kept()).answers).map((a) => a.text)));
+    await end(p);
+  },
+  async 'a browser that keeps nothing'() {
+    const p = await visit(chrome, 'a browser that keeps nothing', { fast: true, before: "Storage.prototype.setItem = () => { throw new DOMException('full', 'QuotaExceededError'); }" });
+    const { page, check, phase } = p;
+    await fillIn(p, 'type'); await phase('fix', 15_000);
+    await page.fill('#fixer-text', 'A job interview'); await p.press('Check it in ASL'); await p.yes(); await phase('fix', 15_000);
+    check('says that the letter is not kept', (await page.textContent('#not-kept')).includes('does not let me keep your letter'), await page.textContent('#not-kept'));
+    check('and goes on with it', (await p.locked()) === 1);
+    await end(p);
+  },
   async 'keeping old answers'() {
     const p = await visit(chrome, 'keeping old answers', { before: saved({ signed: false, answers: { ...Object.fromEntries(Object.entries(SAMPLE).map(([k, text]) => [k, { text, locked: true, seen: k !== 'when', how: 'signed' }])), more: { text: '', locked: false, skipped: true } } }), fast: true });
     const { page, check, phase } = p;
@@ -691,11 +753,12 @@ const scenarios = {
     const as = (o, d = day) => d.toLocaleDateString('en-US', o);
     const date = as({ month: 'long', day: 'numeric' });
     await fillIn(p, 'type'); await phase('fix', 15_000);
-    await page.fill('#fixer-text', 'My daughter needs it for her class'); await p.press('Check it in ASL'); await phase('confirm');
+    await page.fill('#fixer-text', 'My daughter needs it for her class, and she is Deaf'); await p.press('Check it in ASL'); await phase('confirm');
+    check('every "he" and "she" is marked, not only the first', (await page.locator('#chips .chip').allTextContents()).join() === 'her,she', (await page.locator('#chips .chip').allTextContents()).join());
     check('ASL has no "he" and "she", so the word that English picked is shown', /her.*does not show “he” or “she”/.test(await page.textContent('#chips')), await page.textContent('#chips'));
     await p.press('Yes, that is what I mean'); await phase('fix');
-    await page.fill('#fixer-text', `It is on ${as({ weekday: 'long' }, new Date(day.getTime() + 2 * 864e5))}, ${date}, at 2 pm`); await p.press('Check it in ASL'); await phase('confirm');
-    check('a day that does not fit the date is pointed out', (await page.textContent('#chips')).includes(`${date} is a ${as({ weekday: 'long' })}. Is the day right?`), await page.textContent('#chips'));
+    await page.fill('#fixer-text', `It is on ${as({ weekday: 'long' }, new Date(day.getTime() - 864e5))}, ${date}, at 2 pm`); await p.press('Check it in ASL'); await phase('confirm');
+    check('a day that does not fit the date is pointed out, even if it is only one day off', (await page.textContent('#chips')).includes(`${date} is a ${as({ weekday: 'long' })}. Is the day right?`), await page.textContent('#chips'));
     check('and it stays their decision', (await page.locator('#actions >> text=Yes, that is what I mean').count()) === 1);
     await p.press('Fix words'); await phase('fix');
     await page.fill('#fixer-text', `It is on ${as({ weekday: 'long' })}, ${date}, at 2 pm`); await p.press('Check it in ASL'); await phase('confirm');
@@ -727,9 +790,26 @@ const scenarios = {
     check('needs the box first', (await page.textContent('#setup-error')).includes('user agreement'));
     await page.waitForTimeout(520); await page.check('#agree'); await page.click('button[value=type]');
     check('goes on without a warning, because it is the same letter', await phase('fix', 15_000));
+    const office = async () => (await (await fetch(`${base}/api/letters/${reply.id}`)).json()).from;
+    const kept = await page.evaluate(() => { const s = JSON.parse(localStorage.getItem('sign-here:1')); return [s.typed.name, s.signed, Object.values(s.answers).filter((a) => a.locked).length].join(); });
+    check('the browser still keeps the finished letter while an answer is only being changed', kept === 'Maya Ortiz,true,4', kept);
+    check('and the office still sees the name that is on it', (await office()) === 'Maya Ortiz', await office());
+    // The first try to tell the office fails.
+    let tries = 0;
+    await page.route(`**/api/letters/${reply.id}`, (route) => (route.request().method() === 'POST' && tries++ === 0 ? route.abort() : route.continue()));
+    await page.fill('#fixer-text', 'A job interview'); await p.press('Check it in ASL'); await p.yes();
+    await phase('rest'); await p.tap('Skip watching'); await phase('name', 20_000); await p.press('Yes, put my name on it');
+    check('the changed letter is finished', await p.view('done') && (await page.textContent('#theirs')).includes('Maya Ortiz-Lee'));
+    await page.waitForTimeout(300);
+    check('a try that fails changes nothing', tries === 1 && (await office()) === 'Maya Ortiz', `${tries} ${await office()}`);
+    // A new tab, because this one puts the old letter back each time it loads.
+    const tab = await page.context().newPage();
+    await tab.goto(`${base}/?dev=mock`); await tab.click('text=Open my finished letter');
     let from = '';
-    for (let i = 0; i < 20 && from !== 'Maya Ortiz-Lee'; i++) { await page.waitForTimeout(150); ({ from } = await (await fetch(`${base}/api/letters/${reply.id}`)).json()); }
-    check('the office sees the corrected name', from === 'Maya Ortiz-Lee', from);
+    for (let i = 0; i < 20 && from !== 'Maya Ortiz-Lee'; i++) { await tab.waitForTimeout(150); from = await office(); }
+    await tab.waitForTimeout(150);
+    check('and the next time the letter is opened, the office gets the corrected name', from === 'Maya Ortiz-Lee' && (await tab.evaluate(() => JSON.parse(localStorage.getItem('sign-here:1')).reply.from)) === from, from);
+    p.errors.splice(0, p.errors.length, ...p.errors.filter((e) => !/Failed to fetch|ERR_FAILED/.test(e)));
     await end(p);
   },
   async 'a slow reply link'() {
@@ -854,7 +934,7 @@ await Promise.all([0, 1, 2, 3, 4].map(async () => {
   for (let next = list.shift(); next; next = list.shift()) {
     const [n, run] = next;
     const from = Date.now();
-    await run().catch((e) => { bad++; console.log(`FAIL [${n}] stopped: ${e.message.split('\n').slice(0, 2).join(' ')}`); });
+    await run().catch((e) => { bad++; console.log(`FAIL [${n}] stopped at line ${e.stack.match(/e2e\.mjs:(\d+)/)?.[1]}: ${e.message.split('\n').slice(0, 2).join(' ')}`); });
     console.log(`--   [${n}] ${Math.round((Date.now() - from) / 1000)} s`);
   }
 }));

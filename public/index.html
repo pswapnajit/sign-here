@@ -25,6 +25,7 @@
   </header>
 
   <main id="main">
+    <p class="not-kept" id="not-kept" role="status"></p>
     <!-- Home -->
     <section class="view home" id="home" aria-labelledby="home-title">
       <div class="home-words">
@@ -71,9 +72,10 @@
         <div data-asl="setup"></div>
 
         <div id="own" hidden>
-          <label class="field"><span>Paste your questions, one on each line</span>
-            <textarea id="own-text" rows="6" maxlength="1500" placeholder="Reason for absence&#10;When will your child return?&#10;Who can pick up your child?"></textarea></label>
+          <label class="field"><span>Paste the form, or your questions, one on each line</span>
+            <textarea id="own-text" rows="6" placeholder="Reason for absence&#10;When will your child return?&#10;Who can pick up your child?"></textarea></label>
           <p class="note" id="own-note" role="status"></p>
+          <ol class="note" id="own-list" aria-label="What the avatar will ask"></ol>
         </div>
         <div id="typed"></div>
 

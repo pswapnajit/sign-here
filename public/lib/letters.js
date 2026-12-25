@@ -81,12 +81,14 @@ export function madeWith(answers) {
 
 /**
  * Topics Sign-Speak does not allow, or that need a person instead of an app.
- * `form` topics stop a pasted form. `always` topics also stop an answer. An
- * interpreter for a hospital visit is fine to ask for, so medical words in an
- * answer are not a reason to stop.
+ * Most of them stop a pasted form, `answer` topics stop an answer, and `always`
+ * topics stop both. An interpreter for a hospital visit is fine to ask for, so
+ * medical words in an answer are not a reason to stop.
  */
 const NOT_HERE = [
-  { why: 'an emergency', always: true, test: /\b(?:911|ambulance|overdose|suicid\w*|heart attack|house (?:is )?on fire)\b|\bemergency\b(?!\s+(?:contacts?|phone|number|numbers|card|exit|exits|drill))/i },
+  { why: 'an emergency', always: true, test: /\b(?:911|ambulance|overdose|suicid\w*|heart attack|medical emergency|house (?:is )?on fire)\b/i },
+  // A form may ask about a "family emergency". An answer that says "it is an emergency" needs a person now.
+  { why: 'an emergency', answer: true, test: /(?<!\b(?:family|personal|case of|no|not an?)\s)\bemergency\b(?!\s+(?:contacts?|phone|numbers?|card|exits?|drill|clos\w+))/i },
   { why: 'the police', always: true, test: /\b(?:police|law enforcement|arrest(?:ed)?|detained|detective|sheriff)\b/i },
   { why: 'a loan or credit', always: true, test: /\b(?:loans?|mortgage|lender|lending|credit (?:check|score|application)|(?:want|need|like) to borrow|borrow(?:ing)? money)\b/i },
   { why: 'medical care', always: false, test: /\b(?:diagnos\w*|symptoms?|prescri\w*|surger\w*|medical history|consent to treatment)\b/i },
@@ -99,53 +101,7 @@ const NOT_HERE = [
  * @returns {string | null} why this app should not handle it
  */
 export function notHere(text, answer = false) {
-  return NOT_HERE.find((t) => (t.always || !answer) && t.test.test(text))?.why ?? null;
-}
-
-/** A longer line is a paragraph. Nobody can answer that as one question. */
-const LINE = 200;
-/** A label has one line on the letter. It ends with a whole word, and shows that something is missing. */
-const short = (/** @type {string} */ text) => (text.length <= 80 ? text : `${text.slice(0, 80).replace(/\s+\S*$/, '').replace(/[\s,;:(-]+$/, '')}…`);
-/** Forms often leave out the question mark. */
-const ASKS = /^(?:do|does|did|is|are|was|were|has|have|can|could|will|would|should|who|whose|what|when|where|why|which|how)\b/i;
-
-/** What the form tells people to do. Nobody has to answer it. */
-const ORDER = new RegExp(['^(?:please\\s+)?(?:do not|don[\'’]t|(?:return|sign|print|complete|fill (?:in|out)) (?:this|the|your|it|here|below|clearly|and|to|by|name)|use (?:black|blue|capital))\\b[^?]*$',
-  '^when\\b[^?]*,[^?]*\\.$', '^(?:(?:for )?office use|required)\\b[^?]*$', '\\bsignature\\s*:?\\s*$', '^(?!(?:who|what|which|how|where|why|do|does|did|is|are|can|will|preferred)\\b)[^:?]*\\bform$'].join('|'), 'i');
-const BOX = /[☐□▢◻❏❑]|\[\s?\]|\(\s\)/;
-
-/** One line of a form without its number, its boxes and its blanks. "Name: ____ Grade: ____" is two questions. */
-function unprint(/** @type {string} */ line) {
-  const [text, ...boxes] = line.replace(/^\s*(?:(?:\d{1,2}(?:\.\d{1,2})+[.)]?(?=\s)|\(?\d{1,2}[.)]|\(?[a-z][.)](?=\s)|q(?:uestion)?\s*\d{1,2}\s*[:.)]|[-–—*•▪◦])\s*)+/i, '').replace(new RegExp(`^(?:${BOX.source})\\s*`), '').split(BOX).map((s) => s.trim());
-  const ticks = boxes.filter((b) => b && !/^(?:yes|no)$/i.test(b));
-  const all = ticks.length ? `${text.replace(/[\s:]+$/, '')}: ${ticks.join(', ')}` : text;
-  return all.split(/(?<=:)\s*[_.]{3,}|[_.]{3,}\s*(?=\p{Lu})/u).map((s) => {
-    const clean = s.replace(/[_.]{3,}/g, ' ').replace(/\s+/g, ' ').replace(/[\s(:]*\by(?:es)?\s*\/\s*no?\b[\s).]*$/i, '').trim();
-    // Capitals only would be spelled out, letter by letter.
-    return / /.test(clean) && !/\p{Ll}/u.test(clean) ? clean.charAt(0) + clean.slice(1).toLowerCase() : clean;
-  });
-}
-
-/**
- * Turns pasted lines into questions the avatar can ask.
- * @param {string} pasted
- * @returns {{ questions: Question[], refused: string | null, dropped: string[], long: string[], orders: string[] }}
- *   `dropped`: too many. `long`: somebody has to split these first. `orders`: not questions.
- */
-export function questionsFrom(pasted) {
-  const refused = notHere(pasted);
-  const all = pasted.split('\n').flatMap(unprint).filter((l) => l.length > 2);
-  const [orders, lines] = [all.filter((l) => ORDER.test(l)), all.filter((l) => !ORDER.test(l))];
-  const kept = lines.slice(0, 8);
-  const questions = kept.map((line, i) => {
-    const whole = line.replace(/[\s:.?]+$/, '');
-    const question = /\?/.test(whole) && !/\?\s*$/.test(line) ? whole : /\?\s*$/.test(line) || ASKS.test(whole) ? `${whole}?` : '';
-    // "IEP meeting" keeps its capital letters, "Reason" does not need one.
-    const ask = question || `Please tell me: ${whole.replace(/^\p{Lu}(?=\p{Ll})/u, (c) => c.toLowerCase())}.`;
-    const needs = /\b(when|date|time|day)\b/i.test(line) ? /** @type {const} */ ('when') : undefined;
-    return { id: `q${i + 1}`, label: short(question || whole), ask, hint: `An answer to the question: ${whole}`, needs };
-  });
-  return { questions, refused, dropped: lines.slice(kept.length), long: lines.filter((l) => l.length > LINE), orders };
+  return NOT_HERE.find((t) => (t.always || Boolean(t.answer) === answer) && t.test.test(text))?.why ?? null;
 }
 
 /** @param {Question[]} questions @param {string[]} [dropped] questions of the form that did not fit @returns {Letter & { dropped: string[] }} */

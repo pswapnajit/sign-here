@@ -1,19 +1,17 @@
 // Small, readable checks that decide when to ask the signer again.
 // They never change the words. They only point at what is worth a second look.
 
-const MONTH = '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
-const DAY = '(?:mon|tues|wednes|thurs|fri|satur|sun)days?';
-const NUMBER_WORDS = {
-  one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12,
-  thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20,
-  thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90, hundred: 100, thousand: 1000,
-};
+import { level, number, MONTH, MONTHS, DAY, HOURS, ORDINALS, NUMBER_WORDS } from './level.js';
+
 const NUM = `(?:\\d+(?:[.,]\\d+)?|${Object.keys(NUMBER_WORDS).join('|')})`;
+/** "The 2 may come" is no date, so here the month needs its capital letter. */
+const NAMED = MONTH.replace(/(?<=^\(\?:|\|)[a-z]/g, (c) => c.toUpperCase());
 
 const RULES = [
   { kind: 'date', re: new RegExp(`\\b(?:${DAY},?\\s+)?${MONTH}\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?(?:,?\\s+\\d{4})?\\b`, 'gi') },
+  { kind: 'date', re: new RegExp(`\\b(?:\\d{1,2}(?:st|nd|rd|th)?\\s+(?:of\\s+)?|(?:${ORDINALS.join('|')})\\s+of\\s+)${NAMED}(?:,?\\s+\\d{4})?\\b`, 'g') },
   { kind: 'date', re: /\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b/g },
-  { kind: 'time', re: new RegExp(`\\b(?:at\\s+)?(?:\\d{1,2}(?::\\d{2})?|${Object.keys(NUMBER_WORDS).slice(0, 12).join('|')})(?::\\d{2})?\\s*(?:a\\.?m\\.?|p\\.?m\\.?|o['’]?clock)(?![a-z])`, 'gi') },
+  { kind: 'time', re: new RegExp(`\\b(?:at\\s+)?(?:\\d{1,2}(?::\\d{2})?|${HOURS})(?::\\d{2})?\\s*(?:a\\.?m\\.?|p\\.?m\\.?|o['’]?clock)(?![a-z])`, 'gi') },
   { kind: 'time', re: /\b\d{1,2}:\d{2}\b/g },
   { kind: 'time', re: /\b(?:noon|midnight)\b/gi },
   { kind: 'date', re: new RegExp(`\\b(?:(?:next|this|last|every)\\s+)?${DAY}\\b`, 'gi') },
@@ -24,14 +22,14 @@ const RULES = [
   { kind: 'number', re: new RegExp(`\\b${NUM}(?:st|nd|rd|th)?\\b`, 'gi') },
 ];
 /** "At 2" is a time. "At 2 Baker Street" is not. */
-const HOUR = new RegExp(`^(?:\\d{1,2}|${Object.keys(NUMBER_WORDS).slice(0, 12).join('|')})$`, 'i');
+const HOUR = new RegExp(`^(?:\\d{1,2}|${HOURS})$`, 'i');
 const isHour = (/** @type {string} */ text, /** @type {number} */ at, /** @type {string} */ raw) => HOUR.test(raw) && (Number(raw) || 1) <= 12
   && /\b(?:(?:at|around|before|after|until|till|from)|\d(?:\s*[ap]\.?m\.?)?\s+to)\s+$/i.test(text.slice(0, at)) && !/^\s+\p{Lu}/u.test(text.slice(at + raw.length));
 
 /** Small words that carry no detail of their own. */
 const SMALL = new Set(("a an the and or but to of in on at for with is am are was were be been being it its this that these those there here i me my mine we us our you your he him his she her they them their do does did have has had "
   + 'will would can could should may might so as by from about just please very really also too then all any some much many more lot lots who whom which because if when while able get gets got go goes going come comes coming came '
-  + 'up out onto into over off someone somebody something thank thanks okay ok').split(' '));
+  + 'up out onto into over off anywhere someone somebody something thank thanks okay ok').split(' '));
 /** Other words that open a sentence, so their capital letter does not make them a name. */
 const OPENERS = new Set(('all some any many more lots since after before until every each both either neither only maybe sometimes usually yes no not now next last today tomorrow what where why how whose hello hi dear '
   + 'ask call tell contact meet send see same nobody everyone everybody anybody anyone most many other another one two three').split(' '));
@@ -63,7 +61,7 @@ export function facts(text, named = false) {
 /** Words with a capital letter that belong together, such as "Dana Brooks". Every first word has one, so alone it says little. */
 function names(/** @type {string} */ text, /** @type {boolean} */ named) {
   const found = [];
-  for (const run of text.matchAll(/(?<![\p{L}\p{N}])(?:(?:Dr|Mrs?|Ms|Prof)\.\s*)?\p{Lu}[\p{L}'’-]+(?:\s+(?:\p{Lu}\.\s+)?\p{Lu}[\p{L}'’-]+)*/gu)) {
+  for (const run of text.matchAll(/(?<![\p{L}\p{N}])(?:(?:Dr|Mrs?|Ms|Prof)\.\s*)?(?!(?:Dr|Mrs?|Ms|Prof)\.)\p{Lu}[\p{L}'’-]+(?:\s+(?!(?:Dr|Mrs?|Ms|Prof)\.)(?:\p{Lu}\.\s+)?\p{Lu}[\p{L}'’-]+)*/gu)) {
     const opens = /(?:^|[.!?])\s*$/.test(text.slice(0, run.index)) && !/^(?:Dr|Mrs?|Ms|Prof)\./.test(run[0]);
     /** @type {{ text: string, at: number }[]} */
     let name = [];
@@ -75,7 +73,7 @@ function names(/** @type {string} */ text, /** @type {boolean} */ named) {
     for (const w of run[0].matchAll(/\S+/g)) {
       const [at, word] = [run.index + w.index, w[0].toLowerCase()];
       const first = opens && at === run.index;
-      if (NOT_NAMES.has(word) || (first && (SMALL.has(word) || OPENERS.has(word)))) close();
+      if (NOT_NAMES.has(word) || /^\p{Lu}{2,3}$/u.test(w[0]) || (first && (SMALL.has(word) || OPENERS.has(word)))) close();
       else name.push({ text: w[0], at });
     }
     close();
@@ -83,33 +81,41 @@ function names(/** @type {string} */ text, /** @type {boolean} */ named) {
   return found;
 }
 
+/** Loose words for a day or a time. They are an answer to "when", but there is nothing in them to check. */
+const SOMETIME = /\b(?:(?:hour|day|week|month|year|night|morning|evening|afternoon|weekday|weekend)s?|now|soon|immediately|anytime|summer|fall|winter|spring|\d+(?:st|nd|rd|th))\b/i;
 /** @param {string} text @param {'when' | undefined} needs @returns {string | null} what looks missing */
 export function missing(text, needs) {
   if (needs !== 'when') return null;
-  return facts(text).some((f) => f.kind === 'date' || f.kind === 'time') ? null : 'a day or a time';
+  const t = level(text);
+  return SOMETIME.test(t) || new RegExp(`\\b${NAMED}\\b`).test(t) || facts(t).some((f) => f.kind === 'date' || f.kind === 'time') ? null : 'a day or a time';
 }
 
 const DATED = new RegExp(`^((?:mon|tues|wednes|thurs|fri|satur|sun)day),?\\s+(${MONTH})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(\\d{4}))?$`, 'i');
+const PAST = /\b(?:was|were|started|began|since|happened|missed|had|stopped)\b/i;
+/** Farther away than this, somebody may mean the date of last year or of next year. */
+const NEAR = 120 * 86_400_000;
 /**
  * A wrong day on a letter is costly, and this one needs no second model: when
  * January 12 is a Tuesday, "Thursday, January 12" cannot be right.
  * @returns {string | null} for example "January 12 is a Tuesday."
  */
 export function oddDay(/** @type {string} */ text, today = new Date()) {
-  for (const f of facts(text)) {
+  for (const f of facts(level(text))) {
     const [, said, name, day, year] = f.text.match(DATED) ?? [];
     if (!said) continue;
     const month = MONTHS.findIndex((m) => m.startsWith(name.slice(0, 3).toLowerCase()));
-    // Without a year it is the last one or the next one.
-    const near = (year ? [Number(year)] : [-1, 0, 1].map((n) => today.getFullYear() + n)).map((y) => new Date(y, month, Number(day)))
-      .filter((d) => d.getMonth() === month).sort((a, b) => Math.abs(+a - +today) - Math.abs(+b - +today)).slice(0, 2);
-    const names = near.map((d) => d.toLocaleDateString('en-US', { weekday: 'long' }));
-    if (names.length && !names.some((n) => n.toLowerCase() === said.toLowerCase())) return `${MONTHS[month][0].toUpperCase()}${MONTHS[month].slice(1)} ${Number(day)}${year ? `, ${year},` : ''} is a ${names[0]}.`;
+    const away = (/** @type {Date} */ d) => Math.abs(+d - +today);
+    const dates = (year ? [Number(year)] : [-1, 0, 1].map((n) => today.getFullYear() + n)).map((y) => new Date(y, month, Number(day)))
+      .filter((d) => d.getMonth() === month).sort((a, b) => away(a) - away(b));
+    if (!dates.length) continue;
+    const could = dates.filter((d, i) => i === 0 || (i === 1 && away(dates[0]) > NEAR) || (PAST.test(text) && d === dates.find((x) => x <= today)));
+    const names = could.map((d) => d.toLocaleDateString('en-US', { weekday: 'long' }));
+    if (!names.some((n) => n.toLowerCase() === said.toLowerCase())) return `${MONTHS[month][0].toUpperCase()}${MONTHS[month].slice(1)} ${Number(day)}${year ? `, ${year},` : ''} is a ${names[0]}.`;
   }
   return null;
 }
 
-const YES = "yes|yeah|yep|yup|right|correct|exactly|that's right|that is right|that's correct|that is correct|that's it|that is it|that's what i mean|that is what i mean|that's what i meant|that is what i meant";
+const YES = "yes|yeah|yep|yup|right|correct|exactly|that's right|that is right|that's correct|that is correct|it's right|it is right|it's correct|it is correct|that's it|that is it|that's what i mean|that is what i mean|that's what i meant|that is what i meant";
 
 /**
  * Reads a short signed reply at the check step. A yes puts words on a letter,
@@ -117,12 +123,12 @@ const YES = "yes|yeah|yep|yup|right|correct|exactly|that's right|that is right|t
  * @returns {'yes' | 'no' | 'again' | null}
  */
 export function reply(/** @type {string} */ text) {
-  if (text.includes('?')) return null;
-  const t = text.toLowerCase().replace(/’/g, "'").replace(/[^a-z' ]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const t = text.toLowerCase().replace(/’/g, "'").replace(/n't\b/g, ' not').replace(/[^a-z' ]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/(?<=.) (?:thanks|thank you)$/, '');
   if (!t || t.split(' ').length > 9) return null;
-  if (new RegExp(`^(?:(?:${YES})(?: |$))+$`).test(t)) return 'yes';
-  if (/^(?:no|nope|not|wrong|incorrect|that's wrong|that is wrong|that's not)\b/.test(t) || /\b(?:wrong|not right|incorrect|not what i mean(?:t)?)\b/.test(t)) return 'no';
   if (/^(?:please )?(?:again|repeat|sign it again|show me again|one more time)(?: please)?$/.test(t) || /\b(?:repeat (?:that|it)|sign (?:that|it) again)\b/.test(t)) return 'again';
+  if (text.includes('?')) return null;
+  if (new RegExp(`^(?:(?:${YES})(?: |$))+$`).test(t)) return 'yes';
+  if (/^(?:no|nope|not|wrong|incorrect|that's wrong|that is wrong|that's not)\b/.test(t) || /\b(?:wrong|incorrect|not (?:right|correct|what i mean(?:t)?))\b/.test(t)) return 'no';
   return null;
 }
 
@@ -132,76 +138,101 @@ export function reply(/** @type {string} */ text) {
  * @returns {'one' | 'two' | 'neither' | null}
  */
 export function choice(/** @type {string} */ text) {
-  const t = text.toLowerCase().replace(/’/g, "'").replace(/[^a-z0-9' ]+/g, ' ').replace(/\s+/g, ' ').trim()
-    .replace(/^(?:i (?:mean|meant|want|choose|pick)|it is|it's|that is|that's) /, '').replace(/^(?:the )?(?:number )?/, '').replace(/ (?:one|is right|please)$/, '');
+  let t = text.toLowerCase().replace(/’/g, "'").replace(/[^a-z0-9' ]+/g, ' ').replace(/\s+/g, ' ').trim();
+  // "Yes, the second one is right." What is left at the end is the answer.
+  for (let before = ''; before !== t;) {
+    before = t;
+    t = t.replace(/^(?:yes|no|the|number|option|answer|i (?:mean|meant|want|choose|pick|think)|it is|it's|that is|that's|they are) (?=.)/, '').replace(/(?<=.) (?:one|is|are|right|correct|better|please|thanks|thank you|of (?:them|these|those|the two))$/, '');
+  }
   if (/^(?:one|1|1st|first)$/.test(t)) return 'one';
   if (/^(?:two|2|2nd|second)$/.test(t)) return 'two';
-  if (/^(?:no|none|neither|both wrong|both are wrong|none of them|no no)$/.test(t)) return 'neither';
+  if (/^(?:no|none|neither|both wrong|both are wrong)$/.test(t)) return 'neither';
   return null;
 }
 
-const number = (/** @type {string} */ w) => (w in NUMBER_WORDS ? String(NUMBER_WORDS[/** @type {keyof typeof NUMBER_WORDS} */ (w)]) : w);
-/** Only for comparing. "Classes" and "class", or "leaking" and "leaks", end up the same. */
+/** Only for comparing. "Classes" and "class", or "dripping" and "drips", end up the same. */
 function stem(/** @type {string} */ w) {
   while (w.length > 3 && /(?:ing|ed|es|s|e)$/.test(w)) w = w.replace(/(?:ing|ed|es|s|e)$/, '');
-  return w;
+  return w.replace(/([b-df-hj-np-tv-z])\1$/, '$1').replace(/i$/, 'y');
 }
-/** Two models may pick another word for the same sign. These pairs do not change what was said. */
-const SAME = new Map(['yes yeah yep yup', 'start begin began begun since', 'every each', 'problem trouble issue', 'break broke broken', 'class course lesson', 'repair fix', 'teacher instructor professor',
+/** English has two or three words for one verb. */
+const IRREGULAR = ['see saw seen', 'take took taken', 'give gave given', 'write wrote written', 'teach taught', 'buy bought', 'bring brought', 'send sent', 'pay paid', 'say said', 'tell told', 'find found', 'lose lost', 'feel felt',
+  'fall fell fallen', 'sleep slept', 'drive drove driven', 'eat ate eaten', 'know knew known', 'meet met', 'sit sat', 'stand stood', 'run ran', 'hear heard', 'hold held', 'keep kept', 'make made', 'speak spoke spoken', 'wake woke woken',
+  'wear wore worn', 'throw threw thrown', 'catch caught', 'think thought', 'understand understood', 'choose chose chosen', 'ride rode ridden', 'freeze froze frozen', 'steal stole stolen', 'sell sold', 'spend spent', 'show shown',
+  'grow grew grown', 'build built', 'break broke broken', 'do done'];
+/** Two models may pick another word for the same sign. These do not change what was said. */
+const SAME = new Map([...IRREGULAR, 'yes yeah yep yup', 'start begin began begun since', 'every each', 'problem trouble issue', 'class course lesson', 'repair fix', 'teacher instructor professor',
   'interpreter interpret interpretation', 'mother mom', 'father dad', 'child children kid', 'doctor physician dr', 'large big', 'small little', 'sick ill', 'person people',
   'many much lot lots', 'some few several', 'all whole entire', 'more another extra', 'leak drip', 'clog block plug', 'fridge refrigerator', 'heater heat', 'bathroom restroom', 'home house',
-  'job work', 'allergy allergic', 'help assist assistance', 'schedule book reserve', 'phone telephone cellphone', 'tv television', 'photo picture']
+  'job work', 'allergy allergic', 'help assist assistance', 'schedule book reserve', 'phone telephone cellphone', 'power electricity electric', 'available free', 'tv television', 'photo picture', 'hurt ache pain sore painful',
+  'boss manager supervisor', 'worker employee staff', 'hallway hall corridor', 'absent miss', 'noise noisy loud', 'store shop', 'faucet tap', 'trash garbage', 'couch sofa', 'zoom online',
+  'female woman', 'male man', 'end finish complete graduate', 'close shut', 'contact reach', 'answer reply respond', 'now current currently', 'roach cockroach', 'vomit puke', 'spoil rot rotten']
   .flatMap((row) => { const [first, ...rest] = row.split(' ').map(stem); return rest.map((w) => /** @type {[string, string]} */ ([w, first])); }));
 const root = (/** @type {string} */ w) => SAME.get(stem(w)) ?? stem(w);
+const roots = (/** @type {string} */ list) => new Set(list.split(' ').map(root));
 /** To want, to need and to like something: on a form all of them ask for it. */
-const ASKING = new Set(['want', 'need', 'like', 'prefer', 'wish'].map(stem));
+const ASKING = roots('want need like prefer wish');
 const NEGATIONS = ['not', 'no', 'never', 'without', 'cannot', 'nobody', 'nothing', 'none', 'except', 'unless', 'stopped'];
 /** Small words for an amount. "All the lights" and "some of the lights" are two different repairs. */
 const AMOUNTS = new Set('all some many much more lot lots'.split(' '));
-/** Lower case, and every "not" written out. "It stopped working" is one of them. */
-const spoken = (/** @type {string} */ text) => text.toLowerCase().replace(/’/g, "'").replace(/\bcan't\b/g, 'can not').replace(/\bwon't\b/g, 'will not').replace(/n't\b/g, ' not').replace(/'(?:s|re|ve|ll|d|m)\b/g, ' ')
-  .replace(/\bno one\b/g, 'nobody').replace(/\bno longer\b|\b(?:unable|not able) to\b/g, 'not').replace(/\bother than\b/g, 'except').replace(/\bstopped(?! \w+ing\b)/g, 'stop');
+/** Which one, or of what kind. If only one reading has such a word, the other has lost a detail. */
+const KINDS = roots('kitchen bathroom bedroom hallway closet basement garage laundry upstairs downstairs lobby library cafeteria gym attic balcony roof ceiling tactile protactile certified female male woman man '
+  + 'inperson hot cold late early service part full xfront xback xleft xright xside xtop xbottom');
+/** Family and friends. Nobody else on a form can stand in for them. */
+const RELATIVES = roots('son daughter child mother father parent sister brother wife husband partner friend neighbor aunt uncle grandmother grandfather grandma grandpa cousin baby roommate');
+/** Somebody else than "I" and "you". */
+const BROKEN = root('broken');
+const PEOPLE = new Set([...RELATIVES, ...roots('teacher student doctor nurse manager landlord owner interpreter plumber electrician speaker presenter family worker tenant counselor principal dentist lawyer agent driver cook')]);
+const [ME, YOU, THEM] = ['(me)', '(you)', '(them)'];
+/** @type {Record<string, string>} */
+const PRONOUNS = { i: ME, we: ME, me: ME, us: ME, you: YOU, he: THEM, she: THEM, they: THEM, him: THEM, them: THEM };
+/** Lower case, every "not" written out, and one word for what several words say. */
+const spoken = (/** @type {string} */ text) => text.toLowerCase().replace(/’/g, "'").replace(/\b(dr|mrs?|ms|prof)\./g, '$1').replace(/\bcan't\b/g, 'can not').replace(/\bwon't\b/g, 'will not').replace(/n't\b/g, ' not').replace(/'(?:s|re|ve|ll|d|m)\b/g, ' ')
+  // A heater that does not work is broken. Somebody who does not work is not.
+  .replace(/(?<!\b(?:i|we|he|she|they|you|who|can|could|may|might|should|will|would|to)\s)(?:(?:do|does|did|is|are|was|were|has|have)\s+not|(?:has\s+)?stopped|quit|no longer)\s+(?:been\s+)?work(?:s|ing|ed)?\b/g, 'is broken')
+  // "The light is out." Somebody may be out, too, but then it is no light.
+  .replace(/\b([a-z]+) (?:is|are|was|were|has been|went|goes|go) out\b(?=\s*(?:$|[.,;!?]|in\b|again\b|and\b|but\b|so\b|since\b|at\b|on\b))/g, (m, w) => (/^(?:i|we|he|she|they|you|who|everyone|everybody|nobody)$/.test(w) || PEOPLE.has(root(w)) ? m : `${w} is broken`))
+  .replace(/\b(?:no|not any|without|lost|lose|losing|not have(?: any)?) ((?:hot |cold )?water|power|electricity|heat|heating|internet|wifi|gas|lights?)\b/g, '$1 is broken')
+  .replace(/\b(new|old|other|another|same|different|better|this|that|the|first|second|third|last|next) one\b/g, '$1')
+  .replace(/\b(?:(?:do|does|did|is|are|was|were|will|can|could)\s+)?not\s+(?:(?:be|go|come|going|coming|attend)\s+)?(?:(?:at|to|in)\s+)?(school|class)\b/g, 'miss $1')
+  .replace(/\bair condition(?:er|ing)\b|\ba\/c\b/g, 'ac').replace(/\b(?:throw|threw|throwing|thrown) up\b/g, 'vomit').replace(/\b(?:go|goes|went|gone) bad\b/g, 'spoil').replace(/\b(?:close to|nearby)\b/g, 'near').replace(/\bbefore(?=\s*(?:$|[.,;!?]))/g, ' ')
+  .replace(/\bno one\b/g, 'nobody').replace(/\bno longer\b|\b(?:unable|not able) to\b/g, 'not').replace(/\bother than\b/g, 'except').replace(/\bstopped(?! \w+ing\b)/g, 'stop')
+  .replace(/\bin[- ]person\b/g, 'inperson').replace(/\bwashing machine/g, 'washer').replace(/\bnext to\b/g, 'beside').replace(/\bright (?:now|away)\b/g, 'now').replace(/\bthank you\b/g, ' ')
+  .replace(/\b(?:be|been|come|go|get|is|are|am) back (?=(?:to|at|in|on|from|by|before|after)\b)/g, 'return ').replace(/\b(stomach|head|tooth|ear|back)aches?\b/g, '$1 ache')
+  .replace(/\b(front|back|left|right|side|top|bottom) (?=(?:door|entrance|side|wall|window|hand|ear|eye|leg|arm|foot|knee|drawer|shelf|burner|yard|gate|steps?)\b)/g, 'x$1 ');
 /** Without capitals and punctuation, nothing is left that a hand would show. */
 const flat = (/** @type {string} */ text) => spoken(text).replace(/[^\p{L}\p{N}:]+/gu, ' ').trim().replace(/^(?:no|nope|nothing|none)(?: (?:no|nothing|else|more|thank|thanks|you|that is all|that all))*$/, 'no');
-const EVERY = new RegExp(`\\bevery\\s+${DAY}(?:(?:\\s*,\\s*(?:and\\s+|or\\s+)?|\\s+(?:and|or)\\s+)${DAY})+`, 'gi');
-const ORDINALS = 'first second third fourth fifth sixth seventh eighth ninth tenth'.split(' ');
-/** One way of writing for what two models may write in two ways. "Room 2 1 4" is how a finger-spelled number can come back. */
-const level = (/** @type {string} */ text) => text.replace(/\b\d(?: \d)+\b|\b(?:\d{3}[ .-])?\d{3}[ .-]\d{4}\b/g, (m) => m.replace(/[ .-]/g, ''))
-  .replace(new RegExp(`\\b(${MONTH}\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?),?\\s+(${DAY})\\b`, 'gi'), '$2, $1')
-  .replace(/\bmonday\s*(?:to|through|thru|until|[-–])\s*friday\b/gi, 'weekdays').replace(/\b(\d+|\w+) years? old\b/gi, '$1')
-  .replace(/(\d)\s+(?:o['’]clock\s+)?in the morning\b/gi, '$1 am').replace(/(\d)\s+(?:o['’]clock\s+)?(?:in the (?:afternoon|evening)|at night)\b/gi, '$1 pm')
-  .replace(/\bbetween\s+(\S+(?:\s+[ap]\.?m\.?)?)\s+and\s+/gi, 'from $1 to ')
-  .replace(new RegExp(`\\b(?:the\\s+)?(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?(${MONTH})\\b(?!\\s+\\d{1,2}\\b)`, 'gi'), '$2 $1')
-  .replace(EVERY, (m) => m.replace(new RegExp(`(?<!every\\s+)\\b(?=${DAY}\\b)`, 'gi'), 'every '))
-  .replace(new RegExp(`\\b(?:${ORDINALS.join('|')})\\b`, 'gi'), (w) => `${ORDINALS.indexOf(w.toLowerCase()) + 1}th`)
-  .replace(/\bhalf past (\w+)/gi, (m, h) => (/^\d+$/.test(number(h.toLowerCase())) ? `${number(h.toLowerCase())}:30` : m))
-  .replace(/\b(?:Doctor|Dr)(?=\s+\p{Lu})/gu, 'Dr.').replace(/\b(Mrs?|Ms|Prof)(?=\s+\p{Lu})/gu, '$1.');
+const words = (/** @type {string} */ text) => spoken(text).replace(/[^a-z0-9: ]+|:(?!\d)/g, ' ').split(/\s+/).filter(Boolean);
+/** In small pieces, each about one thing. "So cold that I cannot sleep" is one, "so I cannot sleep" starts one. */
+const clauses = (/** @type {string} */ text) => spoken(text).replace(/\b((?:when|whenever|if|because|since|while|although|after|before|every time)\b[^,.!?;]*),/g, '$1;')
+  .split(/[!?;]|\.(?!\d)|\b(?:and|but|because|when|whenever|if|while|since|although|then|every time)\b|\bso\b(?! (?!that )[a-z]+ (?:that|i|we|he|she|they|you|it|to)\b)/).filter((c) => c.trim());
 
-/** The words that carry the meaning, without the details, which are compared on their own. */
-function content(/** @type {string} */ text, /** @type {{ text: string, at: number }[]} */ details) {
-  let rest = text;
-  for (const f of [...details].reverse()) rest = `${rest.slice(0, f.at).replace(/\b(?:before|by|after|until|till|to|through|thru|since|from)\s+(?:the\s+)?$/i, '')} ${rest.slice(f.at + f.text.length)}`;
-  return new Set(spoken(rest).replace(/\b(?:instead of|rather than)\b/g, ' ').replace(/[^a-z0-9: ]+/g, ' ').split(/\s+/).map(number)
-    .filter((w) => w && (!SMALL.has(w) || AMOUNTS.has(w)) && !NEGATIONS.includes(w)).map(root).filter((w) => !ASKING.has(w)));
+/** The text without its details, which are compared on their own. */
+function rest(/** @type {string} */ text, /** @type {{ text: string, at: number }[]} */ details) {
+  for (const f of [...details].reverse()) text = `${text.slice(0, f.at).replace(/\b(?:before|by|after|until|till|to|through|thru|since|from)\s+(?:the\s+)?$/i, '')} ${text.slice(f.at + f.text.length)}`;
+  return text;
 }
 
+/** The words that carry the meaning, in their order. */
+const content = (/** @type {string} */ text) => words(text.replace(/\b(?:instead of|rather than)\b/gi, ' ')).map(number).filter((w) => !NEGATIONS.includes(w))
+  .flatMap((w) => (Object.hasOwn(PRONOUNS, w) ? [PRONOUNS[w]] : (SMALL.has(w) && !AMOUNTS.has(w)) || ASKING.has(root(w)) ? [] : [root(w)]));
+
+const NO = /^\s*no\s*[,.!]/i;
 /** The word each "not" is about. "In person, not on video" and "on video, not in person" share every word. */
-function negated(/** @type {string} */ text) {
-  const words = spoken(text).replace(/\b(?:instead of|rather than)\b/g, 'not').replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(Boolean);
-  const found = new Set();
-  words.forEach((w, i) => {
-    if (!NEGATIONS.includes(w)) return;
-    found.add(root(number(words.slice(i + 1).find((x) => !SMALL.has(x) && !NEGATIONS.includes(x)) ?? ''))); // "I can't go" is about nothing else, and still a "not"
+const negated = (/** @type {string} */ text) => clauses(text.replace(NO, ' ').replace(/\b(?:instead of|rather than)\b/gi, 'not')).flatMap((c) => c.split(/[,:](?!\d)/)).flatMap((clause) => {
+  const all = words(clause);
+  return all.flatMap((w, i) => {
+    if (!NEGATIONS.includes(w)) return [];
+    const after = all.slice(i + 1);
+    const at = after.findIndex((x) => !SMALL.has(x) && !NEGATIONS.includes(x));
+    // "Do not use video" and "I do not want video" are about the video. "I do not want to work" is about the wanting.
+    const thing = (after[at] === 'use' || ASKING.has(root(after[at] ?? ''))) && after[at + 1] !== 'to' ? after.slice(at + 1).find((x) => !SMALL.has(x) && !NEGATIONS.includes(x)) : undefined;
+    return [root(number(thing ?? after[at] ?? 'it'))]; // "I can't go" is about nothing else, and still a "not"
   });
-  return found;
-}
-
-const MONTHS = 'january february march april may june july august september october november december'.split(' ');
+}).sort();
 
 /** One spelling for each detail, so "2 pm" and "2:00 p.m." are the same. */
-export const factKey = (/** @type {{ kind: string, text: string }} */ f) => f.text.toLowerCase()
-  .replace(/^(\d{1,2})\/(\d{1,2})/, (m, month, day) => (MONTHS[month - 1] ? `${MONTHS[month - 1]} ${day}` : m))
-  .replace(/\b(jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\b\.?/, (m) => MONTHS.find((x) => x.startsWith(m.slice(0, 3))) ?? m)
+export const factKey = (/** @type {{ kind: string, text: string }} */ f) => level(f.text).toLowerCase()
   .replace(/\b[a-z]+\b/g, number)
   .replace(new RegExp(`^${DAY},?\\s+(?=(?:${MONTHS.join('|')})\\b)`), '') // the weekday only repeats what the date says
   .replace(/^((?:mon|tues|wednes|thurs|fri|satur|sun)day)s$/, 'every $1')
@@ -219,9 +250,13 @@ function bound(/** @type {string} */ text, /** @type {{ kind: string, at: number
 
 /** @typedef {{ kind: string, key: string, day: string }} Detail */
 const detail = (/** @type {string} */ text) => (/** @type {{ kind: any, text: string, at: number }} */ f) => ({ kind: f.kind, key: bound(text, f) + factKey(f), day: f.text.match(DATED)?.[1].toLowerCase() ?? '' });
+/** What one reading may say and the other leave open: am or pm, the year, and what is counted. */
+const OPEN = { time: /[ap]m$/, date: /(?<=[a-z]\d{1,2})20\d\d$/, number: /(?:dollar|people|person|time)$/ };
 /** "At 2" and "2 pm" can both be true. "2 am" and "2 pm" cannot. */
-const sameFact = (/** @type {Detail} */ a, /** @type {Detail} */ b) => a.key === b.key
-  || (a.kind === 'time' && b.kind === 'time' && a.key.replace(/[ap]m$/, '') === b.key.replace(/[ap]m$/, '') && /[ap]m$/.test(a.key) !== /[ap]m$/.test(b.key));
+function sameFact(/** @type {Detail} */ a, /** @type {Detail} */ b) {
+  const open = OPEN[/** @type {keyof typeof OPEN} */ (a.kind)];
+  return a.key === b.key || Boolean(open && a.kind === b.kind && open.test(a.key) !== open.test(b.key) && a.key.replace(open, '') === b.key.replace(open, ''));
+}
 const clash = (/** @type {Detail} */ a, /** @type {Detail} */ b) => Boolean(a.day && b.day && a.day !== b.day);
 
 /** The same details on both sides. "Monday at 2 and Tuesday at 4" is not "Monday at 4 and Tuesday at 2". */
@@ -234,35 +269,75 @@ function sameAll(/** @type {Detail[]} */ a, /** @type {Detail[]} */ b) {
   });
 }
 
+/** How many of what: "two adults and three children" has the same numbers as "three adults and two children". */
+const counts = (/** @type {string} */ text) => new Map(words(text).flatMap((w, i, all) => (/^\d+$/.test(number(w)) && all[i + 1] && !SMALL.has(all[i + 1]) ? [/** @type {[string, string]} */ ([root(all[i + 1]), number(w)])] : [])));
+/** Something that both have, and that is not the same in both. */
+const differ = (/** @type {Map<string, string>} */ a, /** @type {Map<string, string>} */ b) => [...a].some(([thing, one]) => b.has(thing) && b.get(thing) !== one);
+
 /** Who does it, and to whom. "I should call him" and "He should call me" share every other word. */
 function people(/** @type {string} */ text) {
   const you = /(^|[.,!?]|\b(?:and|but|if|when|that|can|could|will|would|do|did|are|have|should|may))\s+you\b/g;
   const t = ` ${spoken(text)} `;
-  const rest = t.replace(you, '$1 ').replace(/\bthank you\b/g, ' ');
+  const others = t.replace(you, '$1 ');
   return [
-    new Set([/\b(?:i|we)\b/.test(t) && 'me', /\b(?:he|she|they)\b/.test(t) && 'them', rest !== t && t.search(you) >= 0 && 'you'].filter(Boolean)),
-    new Set([/\b(?:me|us)\b/.test(rest) && 'me', /\b(?:him|them)\b/.test(rest) && 'them', /\byou\b/.test(rest) && 'you'].filter(Boolean)),
+    new Set([/\b(?:i|we)\b/.test(t) && 'me', /\b(?:he|she|they)\b/.test(t) && 'them', others !== t && t.search(you) >= 0 && 'you'].filter(Boolean)),
+    new Set([/\b(?:me|us)\b/.test(others) && 'me', /\b(?:him|them)\b/.test(others) && 'them', /\byou\b/.test(others) && 'you'].filter(Boolean)),
   ];
-}
-/** "A fever and a cough" against "a fever": something was left out. */
-function added(/** @type {string} */ text, /** @type {Set<string>} */ other) {
-  let after = false;
-  return spoken(text).replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).some((w) => {
-    if (w === 'and') after = true;
-    else if (!SMALL.has(w)) { const more = after && !ASKING.has(root(w)) && !other.has(root(number(w))); after = false; return more; }
-    return false;
-  });
 }
 const apart = (/** @type {Set<any>} */ a, /** @type {Set<any>} */ b) => a.size > 0 && b.size > 0 && ![...a].some((x) => b.has(x));
 const OWNER = { my: 'me', our: 'me', your: 'you', his: 'them', her: 'them', their: 'them' };
 /** Whose it is, for each thing: "my mother" and "her mother" are two people. */
 function owners(/** @type {string} */ text) {
-  const words = spoken(text).replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(Boolean);
-  return new Map(words.flatMap((w, i) => (w in OWNER && words[i + 1] && !SMALL.has(words[i + 1]) ? [/** @type {[string, string]} */ ([root(words[i + 1]), OWNER[/** @type {keyof typeof OWNER} */ (w)]])] : [])));
+  const all = words(text);
+  return new Map(all.flatMap((w, i) => (w in OWNER && all[i + 1] && !SMALL.has(all[i + 1]) ? [/** @type {[string, string]} */ ([root(all[i + 1]), OWNER[/** @type {keyof typeof OWNER} */ (w)]])] : [])));
 }
+
+/** "At night" may stand anywhere in a sentence. */
+const WHENEVER = roots('night day morning evening afternoon week month year time today tonight tomorrow yesterday now always usually often sometimes again still already soon early late last next every');
+/** "Milk and peanuts" are not two sentences. One word alone belongs to what stands before it. */
+const joined = (/** @type {string[][]} */ list, /** @type {string[]} */ c) => {
+  const before = list[list.length - 1];
+  const [size, last] = [c, before ?? []].map((x) => x.filter((w) => w !== THEM).length);
+  if (before && size < 2) before.push(...c);
+  else if (before && last < 2) list[list.length - 1] = [...c, ...before];
+  else if (size) list.push([...c]);
+  return list;
+};
+/**
+ * "The school will call my mother" and "My mother will call the school": two
+ * words have changed places around a third. "The sink works but the toilet is
+ * broken" and the other way round: a word has moved to another thing.
+ */
+function crossed(/** @type {string} */ one, /** @type {string} */ two, /** @type {Set<string>} */ mutual) {
+  const [a, b] = [one, two].map((t) => clauses(t).map((c) => [...content(c).filter((w) => !WHENEVER.has(w) && w !== THEM), ...(/\b(?:he|she|it|they|him|them)\b/.test(c) ? [THEM] : [])]).reduce(joined, []));
+  // "My son was sick, so he stayed home" and "My son stayed home because he was sick": what is said about "he" is said about the son.
+  const [about, too] = [a, b].map((list) => list.filter((c) => c.includes(THEM)).flat());
+  const [every, all] = [a.flat(), b.flat()];
+  const only = (/** @type {string[][]} */ list, /** @type {string} */ w) => list.flat().filter((x) => x === w).length === 1;
+  return every.some((v) => {
+    if (v[0] === '(' || !only(a, v) || !only(b, v)) return false;
+    const [here, there] = [a, b].map((list) => /** @type {string[]} */ (list.find((c) => c.includes(v))));
+    const [i, j] = [here.indexOf(v), there.indexOf(v)];
+    const [left, right, before, after] = [here.slice(0, i), here.slice(i + 1), there.slice(0, j), there.slice(j + 1)];
+    const turned = !mutual.has(v) && left.some((w) => !right.includes(w) && after.includes(w) && !before.includes(w)) && right.some((w) => !left.includes(w) && before.includes(w));
+    const [mine, theirs] = [here, there].map((c) => c.filter((w) => w !== v && w !== THEM));
+    return turned || (!mine.some((w) => theirs.includes(w) || too.includes(w)) && !theirs.some((w) => about.includes(w)) && mine.some((w) => all.includes(w)) && theirs.some((w) => every.includes(w)));
+  });
+}
+/** "My brother lives with me" and "I live with my brother" are the same. */
+const mutual = (/** @type {string} */ text) => [...spoken(text).matchAll(/\b([a-z]+) with\b/g)].map((m) => root(m[1]));
+
+/** "The stove, the fridge and the heater" against "the stove and the heater": something was left out. */
+const added = (/** @type {string} */ text, /** @type {string[]} */ other) => text.split(/[.!?;]/).some((sentence) => {
+  const items = sentence.split(/\b(?:and|or)\b/i);
+  const rest = [...items.slice(0, -1).flatMap((s) => s.split(',').slice(1)).map(content).filter((c) => c.length < 4), ...items.slice(1).map(content)];
+  return rest.flat().some((w) => w[0] !== '(' && !AMOUNTS.has(w) && !other.includes(w));
+});
+
 /** Words that turn a sentence around, and what may stand in the other reading for them. */
-const TURNS = [[/\bor\b/i], [/\bonly\b/i], [/\boff\b/i, /\b(?:off|out)\b/i], [/\bout\b/i, /\b(?:out|off|outside|away|from)\b/i], [/\bboth\b/i, /\b(?:both|and|two|2|all)\b/i], [/\bdeaf\b/i], [/\bif\b/i, /\b(?:if|when|whenever)\b/i], [/\b(?:under|below|beneath|underneath)\b/i], [/\babove\b/i, /\b(?:above|over)\b/i], [/\bbehind\b/i], [/\boutside\b/i, /\b(?:outside|outdoors)\b/i]];
-const turned = (/** @type {string} */ a, /** @type {string} */ b) => TURNS.some(([word, other = word]) => word.test(a) && !other.test(b));
+const TURNS = [[/\bor\b/i], [/\bonly\b/i], [/\boff\b/i, /\b(?:off|out|broken)\b/i], [/\bout\b/i, /\b(?:out|off|outside|away|from|broken)\b/i], [/\bboth\b/i, /\b(?:both|and|two|2|all)\b/i], [/\bdeaf\b/i], [/\bif\b/i, /\b(?:if|when|whenever)\b/i], [/\b(?:under|below|beneath|underneath)\b/i], [/\babove\b/i, /\b(?:above|over)\b/i], [/\bbehind\b/i], [/\boutside\b/i, /\b(?:outside|outdoors)\b/i],
+  [/\b(?:video|online|remote|virtual)\b/i, /\b(?:video|online|remote|virtual|zoom|internet|computer)\b/i]];
+const turned = (/** @type {string} */ a, /** @type {string} */ b) => TURNS.some(([word, other = word]) => word.test(spoken(a)) && !other.test(spoken(b)));
 
 /**
  * Two models read the same signing. Do they agree? This only decides whether
@@ -275,23 +350,38 @@ export function compare(first, second) {
   if (!second.trim()) return { agree: true, why: null };
   const [one, two] = [level(first), level(second)];
   if (flat(one) === flat(two)) return { agree: true, why: null };
+
   const [a, b] = [facts(one), facts(two)];
   const plain = (/** @type {typeof a} */ list) => list.filter((f) => f.kind !== 'name');
-  if (!sameAll(plain(a).map(detail(one)), plain(b).map(detail(two)))) return { agree: false, why: 'details' };
+  if (!sameAll(plain(a).map(detail(one)), plain(b).map(detail(two))) || differ(counts(one), counts(two))) return { agree: false, why: 'details' };
   // One reading may write "Science Building" and the other "science building". What counts is whether the words are there.
-  const words = (/** @type {string} */ text) => flat(text).split(' ');
-  const [n, m] = [a, b].map((list) => list.filter((f) => f.kind === 'name').flatMap((f) => words(f.text)));
-  if (n.some((w) => !words(two).includes(w)) || m.some((w) => !words(one).includes(w))) return { agree: false, why: 'details' };
-  const [no, nor] = [negated(first), negated(second)];
-  if (no.size !== nor.size || [...no].some((w) => !nor.has(w))) return { agree: false, why: 'not' };
-  const [who, whose] = [[people(one), people(two)], [owners(one), owners(two)]];
-  const others = [0, 1].some((i) => apart(who[0][i], who[1][i])) || [...whose[0]].some(([thing, one]) => whose[1].has(thing) && whose[1].get(thing) !== one);
-  const [x, y] = [content(one, plain(a)), content(two, plain(b))];
-  const [least, most] = [Math.min(x.size, y.size), Math.max(x.size, y.size)];
-  const shared = [...x].filter((w) => y.has(w)).length;
-  const swapped = x.size > shared && y.size > shared;
+  const [all, every] = [flat(one).split(' '), flat(two).split(' ')];
+  const [n, m] = [a, b].map((list) => list.filter((f) => f.kind === 'name').flatMap((f) => flat(f.text).split(' ')));
+  if (n.some((w) => !every.includes(w)) || m.some((w) => !all.includes(w))) return { agree: false, why: 'details' };
+
+  const [no, nor] = [negated(one), negated(two)];
+  // "No, we have no pets" and "We have no pets" are the same. "No, he can" and "He can" are not.
+  if (no.join() !== nor.join() || (NO.test(one) !== NO.test(two) && !no.length)) return { agree: false, why: 'not' };
+
+  const [mine, theirs] = [rest(one, plain(a)), rest(two, plain(b))];
+  const [x, y] = [content(mine), content(theirs)];
+  const [size, other, shared] = [new Set(x.filter((w) => w[0] !== '(')), new Set(y.filter((w) => w[0] !== '(')), new Set(x.filter((w) => w[0] !== '(' && y.includes(w)))].map((s) => s.size);
+  const [least, most] = [Math.min(size, other), Math.max(size, other)];
+  const [more, extra] = [x.filter((w) => !y.includes(w)), y.filter((w) => !x.includes(w))];
+  // "My son was sick" and "I was sick": a person stands where the other reading has "I".
+  const person = (/** @type {string[]} */ list, /** @type {string} */ text) => list.some((w) => PEOPLE.has(w) || (w === root(words(text)[0] ?? '') && !OPENERS.has(words(text)[0])));
+  const somebody = (/** @type {string[]} */ list) => list.includes(ME) || list.includes(YOU);
+  const swapped = (size > shared && other > shared) || (somebody(more) && person(extra, two)) || (somebody(extra) && person(more, one));
+  const known = [x, y].map((list, i) => [...list, ...words([one, two][i]).map(number).map(root)]);
   const lost = (most - least > 2 && least / most < 0.5) // one of them has left out more than half
-    || (x.size > shared && added(one, new Set(words(two).map(number).map(root)))) || (y.size > shared && added(two, new Set(words(one).map(number).map(root))));
-  const same = !others && !swapped && !lost && (least > 0 || most === 0 || plain(a).length > 0);
+    || added(mine, known[1]) || added(theirs, known[0]) || [...KINDS].some((w) => known[0].includes(w) !== known[1].includes(w))
+    || [...RELATIVES].some((w) => x.includes(w) !== y.includes(w) && ![x, y].find((list) => !list.includes(w))?.includes(THEM));
+  // "We have no hot water" is not "We have hot water". "The sink" alone is still a short answer for "The sink is broken".
+  const works = [0, 1].some((i) => known[i].includes(BROKEN) && !known[1 - i].includes(BROKEN) && /\b(?:is|are|was|were|have|has|had|works?|working)\b/.test(spoken([one, two][1 - i])));
+  const both = new Set(mutual(one).filter((w) => mutual(two).includes(w)));
+  const [who, whom] = [people(one), people(two)];
+  const others = [0, 1].some((i) => apart(who[i], whom[i])) || differ(owners(one), owners(two)) || crossed(mine, theirs, both) || crossed(theirs, mine, both);
+
+  const same = !others && !swapped && !lost && !works && (least > 0 || most === 0 || plain(a).length > 0);
   return same && !turned(one, two) && !turned(two, one) ? { agree: true, why: null } : { agree: false, why: 'meaning' };
 }

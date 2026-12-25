@@ -10,7 +10,20 @@ const FINAL_MS = 12_000;
 const NEXT_MS = 12_000;
 /** How long to look for one more sentence when the text seems to be over. */
 const LAST_MS = 1_500;
+/** The same, but some of the letters never came. We may have counted the sentences wrong, so it takes more patience. */
+const LATE_MS = 5_000;
 const letters = (/** @type {string} */ s) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+/** What follows one of these is a name or a number, even if it looks like "He" or "Will". */
+const TITLE = /\b(?:Dr|Mrs?|Ms|Prof|Mt|Apt|Bldg|Rm|Ste|ext|approx)\.$/i;
+/** These may also be the last word of a sentence. */
+const SHORTENED = /\b(?:[ap]\.m|St|Ave|Blvd|Rd|Jr|Sr|etc|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec|Mon|Tues?|Wed|Thu(?:rs?)?|Fri|Sat|Sun|\p{L})\.$/iu;
+const STARTS = /^["'“‘(]*(?:The|An?|It|I|We|He|She|They|You|My|Our|His|Her|Their|Your|This|That|These|There|Here|Please|Is|Are|Was|Do|Does|Did|Can|Could|Will|Would|Have|Has|If|When|Then|And|But|So|What|Who|Where|How|Why|No|Yes|Not|Thank|Someone|On|In|At|For|From|To|After|Before)\b/;
+/** How many sentences there are to sign. "Dr. Lee" and "2 p.m. on Monday" are not two, "at 2 p.m. It is" is. */
+export function sentences(/** @type {string} */ text) {
+  const parts = text.trim().split(/(?<=[.!?]["'”’)]*)\s+(?=["'“‘(]*[\p{L}\p{N}])/u);
+  return parts.filter((p, i) => i === 0 || (!TITLE.test(parts[i - 1]) && (!SHORTENED.test(parts[i - 1]) || STARTS.test(p)))).length;
+}
 
 /** @typedef {{ event: string, want: string, sentences: number, got: string, done: number, items: Map<string, string>, timer: number, tell: (sentence: string) => void, over: (ok: boolean) => void }} Render */
 /** @typedef {{ tag: string, event: string, end?: string, stopped: boolean, skipped?: boolean, item: string, timer: number }} Read */
@@ -190,7 +203,7 @@ export class SignCall extends EventTarget {
         else if (!r.items.size && (r.got.length >= r.want.length * 0.95 || r.done >= r.sentences)) {
           // The avatar may write a number another way, so this is probably the end. A last short sentence would start right away.
           clearTimeout(r.timer);
-          r.timer = window.setTimeout(() => r.over(true), LAST_MS);
+          r.timer = window.setTimeout(() => r.over(true), r.got.length >= r.want.length * 0.95 ? LAST_MS : LATE_MS);
         } else this.#patience(r, NEXT_MS);
         break;
       }
@@ -297,7 +310,7 @@ export class SignCall extends EventTarget {
       if (this.state !== 'live') return resolve(false);
       /** @type {Render} */
       const r = {
-        event: '', want: letters(text), sentences: text.split(/(?<=[.!?])(?<!\b(?:[ap]\.m|Dr|Mrs?|Ms|Prof|\p{Lu})\.)\s+/u).filter((s) => s.trim()).length, got: '', done: 0, items: new Map(), timer: 0, tell,
+        event: '', want: letters(text), sentences: sentences(text), got: '', done: 0, items: new Map(), timer: 0, tell,
         over: (ok) => { clearTimeout(r.timer); if (this.#render === r) this.#render = null; resolve(ok); },
       };
       this.#render = r;
