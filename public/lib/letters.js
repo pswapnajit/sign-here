@@ -28,7 +28,7 @@ export const LETTERS = [
       { id: 'purpose', label: 'What it is for', ask: 'What do you need the interpreter for?', hint: 'A person explains what an interpreter is needed for, such as a class, a job interview, a meeting or an event.' },
       { id: 'when', label: 'When', ask: 'What day and time is it?', hint: 'A person gives a day, a date and a time.', needs: 'when' },
       { id: 'where', label: 'Where', ask: 'Where is it?', hint: 'A person says where something takes place: a building, a room, an address or online.' },
-      { id: 'kind', label: 'What works best for me', ask: 'What kind of interpreter works best for you?', hint: 'A person says which interpreter they prefer: in person, by video, or a Deaf interpreter.' },
+      { id: 'kind', label: 'What works best for me', ask: 'What kind of interpreter works best for you?', hint: 'A person says which interpreter they prefer: in person, by video, tactile (ProTactile), close vision, or a Deaf interpreter.' },
       { id: 'more', label: 'Please also know', ask: 'Do you want to tell them anything else?', hint: 'A person adds one more detail for the people who will book the interpreter.', optional: true },
     ],
     open: [
@@ -79,17 +79,27 @@ export function madeWith(answers) {
     : 'I checked my answers in ASL before sending this letter.';
 }
 
-/** Topics Sign-Speak does not allow, or that need a person instead of an app. */
+/**
+ * Topics Sign-Speak does not allow, or that need a person instead of an app.
+ * `form` topics stop a pasted form. `always` topics also stop an answer. An
+ * interpreter for a hospital visit is fine to ask for, so medical words in an
+ * answer are not a reason to stop.
+ */
 const NOT_HERE = [
-  { why: 'an emergency', test: /\b(911|emergency|ambulance|overdose|suicid\w*|heart attack|on fire)\b/i },
-  { why: 'medical care', test: /\b(diagnos\w*|symptoms?|prescri\w*|surger\w*|medical history|consent to treatment)\b/i },
-  { why: 'the police or a court', test: /\b(police|officer|arrest\w*|court|judge|lawsuit|immigration|asylum)\b/i },
-  { why: 'a loan or credit', test: /\b(loan|mortgage|credit (check|score|application)|lending)\b/i },
+  { why: 'an emergency', always: true, test: /\b(?:911|ambulance|overdose|suicid\w*|heart attack|house (?:is )?on fire)\b|\bemergency\b(?!\s+(?:contacts?|phone|number|numbers|card|exit|exits|drill))/i },
+  { why: 'the police', always: true, test: /\b(?:police|law enforcement|arrest(?:ed)?|detained|detective|sheriff)\b/i },
+  { why: 'a loan or credit', always: true, test: /\b(?:loans?|mortgage|lender|lending|credit (?:check|score|application)|(?:want|need|like) to borrow|borrow(?:ing)? money)\b/i },
+  { why: 'medical care', always: false, test: /\b(?:diagnos\w*|symptoms?|prescri\w*|surger\w*|medical history|consent to treatment)\b/i },
+  { why: 'a court', always: false, test: /\b(?:court (?:date|hearing|case|order)|(?:in|to|at) court|(?:the|a|your) judge|lawsuit|immigration|asylum)\b/i },
 ];
 
-/** @param {string} text @returns {string | null} why this app should not handle it */
-export function notHere(text) {
-  return NOT_HERE.find((t) => t.test.test(text))?.why ?? null;
+/**
+ * @param {string} text
+ * @param {boolean} [answer] true for something a person answered, false for a form's questions
+ * @returns {string | null} why this app should not handle it
+ */
+export function notHere(text, answer = false) {
+  return NOT_HERE.find((t) => (t.always || !answer) && t.test.test(text))?.why ?? null;
 }
 
 /**
@@ -161,6 +171,11 @@ export function compose(letter, typed, answers, extra = {}) {
 /** @param {Line[]} lines */
 export function plainText(lines) {
   return lines.map((l) => (l.kind === 'answer' ? `${l.label}: ${l.text}` : l.text)).join('\n\n');
+}
+
+/** The whole letter as sentences the avatar can sign, without the web address. */
+export function toSign(/** @type {Line[]} */ lines) {
+  return lines.map((l) => (l.kind === 'answer' ? `${l.label}. ${l.text}` : l.text.replace(/,$/, '.').replace(/ Details: \S+/, '').replace(/,\n/, ' ').replace(/([^.!?])$/, '$1.')));
 }
 
 /** Questions that still block a finished letter. */

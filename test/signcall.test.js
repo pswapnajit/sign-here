@@ -29,12 +29,12 @@ globalThis.RTCPeerConnection = class extends EventTarget {
 const { SignCall } = await import('../public/lib/signcall.js');
 const tick = () => new Promise((r) => setImmediate(r));
 
-function dial(answer = () => new Response('answer-sdp', { status: 201, headers: { Location: '/v1/realtime/calls/call_1' } })) {
+function dial(answer = () => new Response('answer-sdp', { status: 201 }), ticket = async () => ({ call: 'ticket', ice_servers: [{ urls: 'turn:x' }] })) {
   const http = [];
   globalThis.fetch = async (url, init) => { http.push({ url: String(url), ...init }); return init.method === 'POST' ? answer() : new Response(null, { status: 204 }); };
-  const call = new SignCall(async () => ({ client_secret: { value: 's8k_cs_test' }, ice_servers: [{ urls: 'turn:x' }] }));
+  const call = new SignCall(ticket);
   const seen = [];
-  for (const n of ['status', 'final', 'interim', 'activity']) call.addEventListener(n, (e) => seen.push([n, e.detail]));
+  for (const n of ['status', 'final', 'interim', 'activity', 'problem']) call.addEventListener(n, (e) => seen.push([n, e.detail]));
   return { call, http, seen, opening: call.open({ kind: 'video' }) };
 }
 async function live() {
@@ -50,23 +50,47 @@ test('connects the way the docs ask: audio first, then video, then the SDP', asy
   const { call, http } = await live();
   assert.deepEqual(peer.order, ['audio', 'video']);
   assert.equal(peer.channelName, 'sign-speak-events');
-  assert.equal(http[0].url, 'https://api.sign-speak.com/v1/realtime/calls');
-  assert.equal(http[0].headers.Authorization, 'Bearer s8k_cs_test');
-  assert.equal(http[0].headers['Content-Type'], 'application/sdp');
+  assert.deepEqual(peer.config.iceServers, [{ urls: 'turn:x' }]);
+  assert.deepEqual([http[0].url, http[0].headers, http[0].body], ['/api/call/ticket', { 'Content-Type': 'application/sdp' }, 'offer-sdp']);
   assert.equal(peer.remote.sdp, 'answer-sdp');
   assert.equal(call.state, 'live');
   assert.equal(call.id, 'call_1');
 });
 
-test('candidates are trickled under their media section, once the call has an address', async () => {
-  const { http } = await live();
-  peer.dispatchEvent(Object.assign(new Event('icecandidate'), { candidate: { candidate: 'candidate:1 1 udp 1 1.2.3.4 5 typ host', sdpMid: '1' } }));
-  peer.dispatchEvent(Object.assign(new Event('icecandidate'), { candidate: null }));
-  const patches = http.filter((h) => h.method === 'PATCH');
-  assert.equal(patches[0].url, 'https://api.sign-speak.com/v1/realtime/calls/call_1');
+test('candidates are trickled under their media section, and only once there is a call', async () => {
+  let pick;
+  const d = dial(() => new Promise((r) => { pick = r; }));
+  await tick(); await tick();
+  const found = (candidate) => peer.dispatchEvent(Object.assign(new Event('icecandidate'), { candidate }));
+  found({ candidate: 'candidate:1 1 udp 1 1.2.3.4 5 typ host', sdpMid: '1' });
+  assert.equal(d.http.filter((h) => h.method === 'PATCH').length, 0);
+  pick(new Response('answer-sdp', { status: 201 }));
+  await tick(); await tick(); await tick();
+  found(null);
+  const patches = d.http.filter((h) => h.method === 'PATCH');
+  assert.equal(patches[0].url, '/api/call/ticket');
   assert.equal(patches[0].headers['Content-Type'], 'application/trickle-ice-sdpfrag');
   assert.match(patches[0].body, /^m=video .*\r\na=mid:1\r\na=candidate:1 /);
   assert.equal(patches[1].body, 'a=end-of-candidates\r\n');
+  d.opening.catch(() => {});
+  d.call.close();
+});
+
+test('leaving while the call is still being set up leaves nothing behind', async () => {
+  let give;
+  const early = dial(undefined, () => new Promise((r) => { give = r; }));
+  early.call.close();
+  give({ call: 'ticket' });
+  await assert.rejects(early.opening, /hung_up/);
+  assert.equal(early.http.length, 0);
+
+  let pick;
+  const late = dial(() => new Promise((r) => { pick = r; }));
+  await tick(); await tick();
+  late.call.close();
+  pick(new Response('answer-sdp', { status: 201 }));
+  await assert.rejects(late.opening, /hung_up/);
+  assert.deepEqual(late.http.map((h) => h.method), ['POST', 'DELETE']);
 });
 
 test('a queue is shown, not treated as a failure', async () => {
@@ -111,6 +135,33 @@ test('no result at all becomes an empty result, not an endless wait', async () =
   mock.timers.reset();
 });
 
+test('a result we gave up on is not taken for the next answer', async () => {
+  const { call, ch, seen } = await live();
+  mock.timers.enable({ apis: ['setTimeout'] });
+  call.read('answer:1');
+  call.stop();
+  mock.timers.tick(12_001);
+  mock.timers.reset();
+  call.read('reply:2');
+  ch.server({ type: 'slr.transcript.done', item_id: 'a', text: 'Yes.' }); // belongs to answer:1
+  const finals = () => seen.filter(([n]) => n === 'final').map(([, f]) => [f.tag, f.text]);
+  assert.deepEqual(finals(), [['answer:1', '']]);
+  call.stop();
+  ch.server({ type: 'slr.transcript.done', item_id: 'b', text: 'No.' });
+  assert.deepEqual(finals(), [['answer:1', ''], ['reply:2', 'No.']]);
+});
+
+test('if Sign-Speak refuses to look back that far, it reads from now on', async () => {
+  const { call, ch, seen, types } = await live();
+  call.read('answer:1', 60);
+  assert.equal(ch.sent[0].preroll_frames, 60);
+  ch.server({ type: 'error', fatal: false, error: { code: 'invalid_parameter', param: 'preroll_frames' } });
+  assert.deepEqual(types(), ['slr.start', 'slr.start']);
+  assert.equal(ch.sent[1].preroll_frames, undefined);
+  assert.ok(!seen.some(([n]) => n === 'problem'));
+  assert.ok(call.stop());
+});
+
 test('sign-back is done only after the last sentence', async () => {
   const { call, ch } = await live();
   let done;
@@ -143,6 +194,49 @@ test('a canceled sign-back never counts as seen, and old sentences are ignored',
   assert.equal(done, true);
 });
 
+test('events that name our request are ours, and any other is not', async () => {
+  const { call, ch } = await live();
+  const told = [];
+  let done;
+  call.sign('It is on Tuesday.', (t) => told.push(t)).then((ok) => { done = ok; });
+  const mine = ch.sent.at(-1).event_id;
+  ch.server({ type: 'slg.render.started', client_event_id: 'other', item_id: 'x', text: 'It is on Tuesday.' });
+  ch.server({ type: 'slg.render.done', client_event_id: 'other', item_id: 'x', status: 'completed' });
+  await tick();
+  assert.deepEqual([told, done], [[], undefined]);
+  ch.server({ type: 'slg.render.started', client_event_id: mine, item_id: 'y', text: 'It is on Tuesday.' });
+  ch.server({ type: 'slg.render.done', client_event_id: mine, item_id: 'y', status: 'completed' });
+  await tick();
+  assert.deepEqual([told, done], [['It is on Tuesday.'], true]);
+});
+
+test('numbers written another way still count as the whole text', async () => {
+  const { call, ch } = await live();
+  let done;
+  call.sign('It is at 2:30 pm. The room is 214.').then((ok) => { done = ok; });
+  for (const [i, t] of ['It is at two thirty p m.', 'The room is two one four.'].entries()) {
+    ch.server({ type: 'slg.render.started', item_id: `n${i}`, text: t });
+    ch.server({ type: 'slg.render.done', item_id: `n${i}`, status: 'completed' });
+  }
+  await tick();
+  assert.equal(done, true);
+});
+
+test('an avatar that stops halfway, or never starts, has not shown the text', async () => {
+  const { call, ch, types } = await live();
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const half = call.sign('My class is on Tuesday. It starts at 2 pm.');
+  ch.server({ type: 'slg.render.started', item_id: 'i1', text: 'My class is on Tuesday.' });
+  ch.server({ type: 'slg.render.done', item_id: 'i1', status: 'completed' });
+  mock.timers.tick(12_001);
+  assert.equal(await half, false);
+  assert.equal(types().at(-1), 'slg.cancel', 'the rest must not turn up later');
+  const never = call.sign('Hello.');
+  mock.timers.tick(12_001);
+  assert.equal(await never, false);
+  mock.timers.reset();
+});
+
 test('hanging up deletes the call and releases anything waiting', async () => {
   const { call, http, seen } = await live();
   const signing = call.sign('Hello there.');
@@ -150,8 +244,25 @@ test('hanging up deletes the call and releases anything waiting', async () => {
   call.close();
   assert.equal(await signing, false);
   assert.equal(http.filter((h) => h.method === 'DELETE').length, 1);
-  assert.deepEqual(seen.at(-1), ['status', { state: 'closed', reason: 'hung_up' }]);
+  assert.deepEqual(seen.at(-1), ['status', { state: 'closed', reason: 'bye' }]);
   assert.ok(peer.closed);
+});
+
+test('a lost line is told apart from our own goodbye', async () => {
+  for (const [lose, reason] of [
+    [(ch) => ch.dispatchEvent(new Event('close')), 'network'],
+    [(ch) => ch.server({ type: 'session.ended', reason: 'hung_up' }), 'ended: hung_up'],
+  ]) {
+    const { ch, seen } = await live();
+    lose(ch);
+    assert.deepEqual(seen.at(-1), ['status', { state: 'closed', reason }]);
+  }
+});
+
+test('a camera that was opened again is shown on the same call', async () => {
+  const { call } = await live();
+  await call.look('new track');
+  assert.equal(peer.replaced, 'new track');
 });
 
 test('a fatal error closes the call, a small one does not', async () => {

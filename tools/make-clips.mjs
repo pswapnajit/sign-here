@@ -21,8 +21,17 @@ export const SAMPLE_ANSWERS = {
   yes: 'Yes.',
   no: 'No.',
 };
+/** The page itself, in ASL. Short sentences, because the avatar signs one at a time. */
 const UI = {
-  intro: 'This is Sign Here. I ask you a question in ASL. You sign your answer. I write it in English, and I sign it back to you. Nothing goes on the letter until you say yes.',
+  intro: 'This is Sign Here. I help you write a letter in English. I ask you a question in ASL. You sign your answer. I write it in English, and then I sign the English back to you. Nothing goes on the letter until you say yes. You can ask for an interpreter, ask your landlord for a repair, or use your own questions.',
+  limits: 'This does not replace an interpreter. The first letter helps you ask for one. You decide. I do not change your words, and I do not send anything for you. The signing is AI and it can be wrong, so check every answer. Do not use this for an emergency, medical decisions, the police, court or loans.',
+  setup: 'First, please type some names. Names are safer to type. You will sign the rest.',
+  consent: 'Your video and your words go to a company named Sign-Speak. Their AI reads ASL and signs ASL. They can keep your video and use it to improve their AI. Sign Here does not save your video. Make sure nobody else is in the video. If you agree, check the box.',
+  unread: 'I could not read that. That is my mistake, not yours. Please sign it again, or type it.',
+  two: 'I read your answer in two ways. Watch both, and pick the one you meant.',
+  when: 'I do not see a day or a time. Is that right?',
+  confirm: 'Is this what you mean? Sign yes or no, or press a button.',
+  done: 'Your letter is ready. You can copy it, email it or print it. You can also watch the whole letter in ASL.',
 };
 
 const wanted = [

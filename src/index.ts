@@ -1,20 +1,18 @@
-// Sign Here: the server. It holds the Sign-Speak key, hands browsers one-use
-// secrets, and keeps the reply links. It never stores signing video.
+// Sign Here: the server. It holds the Sign-Speak key, places the live calls,
+// passes clips on to be read, and keeps the reply links. It never stores video.
 import { LETTERS } from '../public/lib/letters.js';
+import { Desk, type DeskEnv, type Letter } from './desk.ts';
+import { callAddress, speak } from './speak.ts';
+export { Desk };
 
-export interface Env {
+export interface Env extends DeskEnv {
   ASSETS: Fetcher;
-  DATA: KVNamespace;
-  SIGN_SPEAK_API_KEY: string;
+  DESK: DurableObjectNamespace;
   CALLS_PER_VISITOR: string;
   CALLS_PER_DAY: string;
   READS_PER_VISITOR: string;
   READS_PER_DAY: string;
 }
-
-const API = 'https://api.sign-speak.com/v1';
-const DAY = 86_400;
-const MONTH = 30 * DAY;
 
 /** What every live call is allowed to do. The browser cannot change it. */
 export const SESSION = {
@@ -37,19 +35,14 @@ export const SESSION = {
   },
 } as const;
 
-const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers },
-  });
-const problem = (status: number, code: string, message: string) => json({ error: { code, message } }, status);
+const CLIP_BYTES = 15_000_000;
+const CLIP_SECONDS = 90;
 
-async function speak(env: Env, path: string, init: RequestInit = {}) {
-  return fetch(`${API}${path}`, {
-    ...init,
-    headers: { authorization: `Bearer ${env.SIGN_SPEAK_API_KEY}`, ...(init.headers as Record<string, string>) },
-  });
-}
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
+const problem = (status: number, code: string, message: string) => json({ error: { code, message } }, status);
+const SLOW = () => problem(429, 'slow_down', 'Too many requests. Please wait a minute.');
+const LIMIT = () => problem(429, 'daily_limit', 'The free demo has reached its limit for today. You can still type your answers.');
 
 /** Passes Sign-Speak's own error code through, without anything private. */
 async function refused(res: Response) {
@@ -61,95 +54,201 @@ async function refused(res: Response) {
     : 'Sign-Speak could not take this request. You can type your answer, or try again.');
 }
 
-async function visitor(req: Request) {
-  const ip = req.headers.get('cf-connecting-ip') ?? 'local';
+async function desk<T = null>(env: Env, job: string, body: object): Promise<T> {
+  const res = await env.DESK.get(env.DESK.idFromName('desk')).fetch(`https://desk/${job}`, { method: 'POST', body: JSON.stringify(body) });
+  if (!res.ok) throw new Error(`desk ${job} ${res.status}`);
+  return res.json() as Promise<T>;
+}
+
+/* ---------- who is asking ---------- */
+
+/** One home can hold billions of IPv6 addresses, so those count by network. */
+function network(ip: string) {
+  if (!ip.includes(':')) return ip;
+  const [head, tail] = ip.split('::').map((half) => half.split(':').filter(Boolean));
+  const full = tail ? [...head, ...Array(Math.max(0, 8 - head.length - tail.length)).fill('0'), ...tail] : head;
+  return full.slice(0, 4).map((x) => x.padStart(4, '0')).join(':');
+}
+
+/** A code for one visitor on one day. It cannot be turned back into an address. */
+async function visitor(req: Request, env: Env) {
+  const text = new TextEncoder();
+  const key = await crypto.subtle.importKey('raw', text.encode(env.SIGN_SPEAK_API_KEY || 'no key'), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   const day = new Date().toISOString().slice(0, 10);
-  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${day}|${ip}`));
-  return [...new Uint8Array(hash)].slice(0, 9).map((b) => b.toString(16).padStart(2, '0')).join('');
+  const mac = await crypto.subtle.sign('HMAC', key, text.encode(`${day}|${network(req.headers.get('cf-connecting-ip') ?? 'local')}`));
+  return [...new Uint8Array(mac)].slice(0, 9).map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-/** Counts one use against a visitor cap and a daily cap. */
-async function spend(env: Env, req: Request, what: string, perVisitor: number, perDay: number) {
-  const day = new Date().toISOString().slice(0, 10);
-  const keys = [`n:${what}:${day}:${await visitor(req)}`, `n:${what}:${day}`];
-  const [mine, all] = (await Promise.all(keys.map((k) => env.DATA.get(k)))).map((v) => Number(v ?? 0));
-  if (mine >= perVisitor || all >= perDay) return false;
-  await Promise.all([mine, all].map((n, i) => env.DATA.put(keys[i], String(n + 1), { expirationTtl: 2 * DAY })));
-  return true;
+const spend = async (env: Env, req: Request, what: string, mine: number, all: number) =>
+  desk<boolean>(env, 'spend', { what, who: await visitor(req, env), mine, all });
+
+/** Asking "is it done yet" is free, so a loop is only slowed down, here in memory. */
+const asked = new Map<string, { n: number; minute: number }>();
+function tooFast(req: Request) {
+  const who = req.headers.get('cf-connecting-ip') ?? 'local';
+  const minute = Math.floor(Date.now() / 60_000);
+  if (asked.size > 5000) asked.clear();
+  const seen = asked.get(who);
+  const n = seen?.minute === minute ? seen.n + 1 : 1;
+  asked.set(who, { n, minute });
+  return n > 200;
 }
 
-const LIMIT = () => problem(429, 'daily_limit', 'The free demo has reached its limit for today. You can still type your answers.');
-
-function hintFor(url: URL) {
-  const letter = LETTERS.find((l) => l.id === url.searchParams.get('letter'));
-  const q = letter?.questions.find((x) => x.id === url.searchParams.get('q'));
-  return q ? `${q.hint} The question was: ${q.ask}` : (url.searchParams.get('ask') ?? '').slice(0, 200) || undefined;
-}
+/* ---------- small helpers ---------- */
 
 const id = (bytes = 9) => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(bytes))))
   .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
-interface Stored { key: string; form: string; subject: string; from: string; at: number; replies: { at: number; by: string; booked: string; text: string }[] }
-
 const clean = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/[\u0000-\u0008\u000b-\u001f]/g, '').trim().slice(0, max) : '');
 
-async function api(req: Request, env: Env, url: URL): Promise<Response> {
+async function fields(req: Request) {
+  if (Number(req.headers.get('content-length') ?? 0) > 20_000) return {};
+  return ((await req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
+}
+
+function hintFor(asked: Record<string, unknown>) {
+  const letter = LETTERS.find((l) => l.id === asked.letter);
+  const q = letter?.questions.find((x) => x.id === asked.q);
+  return q ? `${q.hint} The question was: ${q.ask}` : clean(asked.ask, 200) || undefined;
+}
+
+/** Streams the clip straight through to Sign-Speak. It is never held or stored here. */
+async function upload(env: Env, clip: ReadableStream, size: number, type: string) {
+  const edge = `sign-here-${crypto.randomUUID()}`;
+  const part = (s: string) => new TextEncoder().encode(s);
+  // Sign-Speak wants `purpose` before the file.
+  const head = part(`--${edge}\r\nContent-Disposition: form-data; name="purpose"\r\n\r\ninput\r\n--${edge}\r\nContent-Disposition: form-data; name="file"; filename="answer.${type.split('/')[1]}"\r\nContent-Type: ${type}\r\n\r\n`);
+  const tail = part(`\r\n--${edge}--\r\n`);
+  const { readable, writable } = new FixedLengthStream(head.length + size + tail.length);
+  const pass = async () => {
+    let out = writable.getWriter();
+    await out.write(head);
+    out.releaseLock();
+    await clip.pipeTo(writable, { preventClose: true });
+    out = writable.getWriter();
+    await out.write(tail);
+    await out.close();
+  };
+  const passing = pass().catch(() => {}); // if Sign-Speak answers early, its answer is what counts
+  const res = await speak(env.SIGN_SPEAK_API_KEY, '/files', {
+    method: 'POST', headers: { 'content-type': `multipart/form-data; boundary=${edge}` }, body: readable, duplex: 'half',
+  } as RequestInit);
+  await passing;
+  return res;
+}
+
+/* ---------- the routes ---------- */
+
+async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Promise<Response> {
   const path = url.pathname.slice('/api'.length);
-  const post = req.method === 'POST';
+  const { method } = req;
+  const post = method === 'POST';
+  const key = env.SIGN_SPEAK_API_KEY;
 
   // Only this site may spend the key.
-  const origin = req.headers.get('origin');
-  if (post && origin && new URL(origin).host !== url.host) return problem(403, 'wrong_site', 'Requests must come from this site.');
+  if (method !== 'GET' && req.headers.get('origin') !== url.origin) return problem(403, 'wrong_site', 'Requests must come from this site.');
 
-  if (path === '/health') return json({ ok: Boolean(env.SIGN_SPEAK_API_KEY) });
+  if (path === '/health') return json({ ok: Boolean(key) });
 
-  // A one-use secret for one live call.
+  // A live call, step 1: a ticket. The one-use secret behind it stays on the server.
   if (post && path === '/call') {
     if (!(await spend(env, req, 'call', Number(env.CALLS_PER_VISITOR), Number(env.CALLS_PER_DAY)))) return LIMIT();
-    const res = await speak(env, '/realtime/client_secrets', {
+    const res = await speak(key, '/realtime/client_secrets', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'sign-speak-beta': 'sign-activity-detection' },
       body: JSON.stringify({ session: SESSION, expires_after_seconds: 60 }),
     });
     if (!res.ok) return refused(res);
-    const grant = (await res.json()) as { client_secret: unknown; ice_servers?: unknown };
-    return json({ client_secret: grant.client_secret, ice_servers: grant.ice_servers ?? [] });
+    const grant = (await res.json()) as { client_secret: { value: string }; ice_servers?: unknown };
+    const ticket = id(15);
+    await desk(env, 'hold', { id: ticket, secret: grant.client_secret.value });
+    return json({ call: ticket, ice_servers: grant.ice_servers ?? [] });
   }
 
-  // A second, slower and more careful reading of the same clip, told what was asked.
+  // Step 2: the browser's offer goes to Sign-Speak, and the answer comes back.
+  // Then its network candidates (PATCH), and hanging up (DELETE).
+  const call = path.match(/^\/call\/([\w-]{20})$/)?.[1];
+  if (call && post) {
+    if (Number(req.headers.get('content-length') ?? 0) > 60_000) return problem(413, 'offer_size', 'This is not a call offer.');
+    const secret = await desk<string | null>(env, 'take', { id: call });
+    if (!secret) return problem(410, 'used', 'This call ticket was already used.');
+    const res = await speak(secret, '/realtime/calls', { method: 'POST', headers: { 'content-type': 'application/sdp' }, body: await req.text() });
+    const address = res.status === 201 ? callAddress(res.headers.get('location')) : null;
+    if (!address) {
+      await desk(env, 'ended', { id: call });
+      return refused(res);
+    }
+    if (!(await desk<boolean>(env, 'placed', { id: call, url: address }))) {
+      await speak(key, address, { method: 'DELETE' });
+      return problem(410, 'hung_up', 'This call was already hung up.');
+    }
+    return new Response(await res.text(), { status: 201, headers: { 'content-type': 'application/sdp', 'cache-control': 'no-store' } });
+  }
+  if (call && (method === 'PATCH' || method === 'DELETE')) {
+    const address = await desk<string | null>(env, method === 'PATCH' ? 'where' : 'ended', { id: call });
+    if (address) {
+      await speak(key, address, method === 'DELETE' ? { method }
+        : { method, headers: { 'content-type': 'application/trickle-ice-sdpfrag' }, body: (await req.text()).slice(0, 20_000) });
+    }
+    return new Response(null, { status: 204 });
+  }
+
+  // A second, slower and more careful reading. Step 1: the clip.
   if (post && path === '/read') {
     const type = (req.headers.get('content-type') ?? '').split(';')[0];
     if (!/^video\/(mp4|webm|quicktime)$/.test(type)) return problem(415, 'not_video', 'Send a video clip.');
-    const clip = new Uint8Array(await req.arrayBuffer());
-    if (clip.byteLength < 1_000 || clip.byteLength > 12_000_000) return problem(413, 'clip_size', 'The clip is empty or too long.');
+    const size = Number(req.headers.get('content-length') ?? 0);
+    if (!req.body || size < 1_000 || size > CLIP_BYTES) return problem(413, 'clip_size', 'The clip is empty or too long.');
     if (!(await spend(env, req, 'read', Number(env.READS_PER_VISITOR), Number(env.READS_PER_DAY)))) return LIMIT();
-    let binary = '';
-    for (let i = 0; i < clip.length; i += 0x8000) binary += String.fromCharCode(...clip.subarray(i, i + 0x8000));
-    const res = await speak(env, '/sign/translations', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'idempotency-key': crypto.randomUUID() },
-      body: JSON.stringify({ model: 'iris.5.gaze', input: { data: btoa(binary), mime_type: type }, hint: hintFor(url) }),
-    });
+    const res = await upload(env, req.body, size, type);
     if (!res.ok) return refused(res);
-    const job = (await res.json()) as { id: string; status: string };
-    return json({ id: job.id, status: job.status }, 202);
+    const file = (await res.json()) as { id: string };
+    await desk(env, 'keep', { id: file.id });
+    return json({ file: file.id }, 202);
   }
 
-  const job = path.match(/^\/read\/([\w-]{6,80})$/);
-  if (!post && job) {
-    const res = await speak(env, `/sign/translations/${job[1]}`);
+  // Step 2: once Sign-Speak has measured the clip, read it, told what was asked.
+  const file = path.match(/^\/read\/(file_[\w-]{4,80})$/)?.[1];
+  if (post && file) {
+    if (tooFast(req)) return SLOW();
+    const got = await speak(key, `/files/${file}`);
+    if (!got.ok) return refused(got);
+    const clip = (await got.json()) as { status: string; duration_sec?: number | null };
+    if (clip.status === 'processing') return json({ status: 'processing' }, 202);
+    if (clip.status !== 'ready' || typeof clip.duration_sec !== 'number' || clip.duration_sec > CLIP_SECONDS) {
+      ctx.waitUntil?.(desk(env, 'toss', { id: file }));
+      return problem(422, 'clip', 'I could not use that recording. Please sign it again, or type it.');
+    }
+    // The same clip can only ever start one reading, however often it is asked for.
+    const res = await speak(key, '/sign/translations', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'idempotency-key': file },
+      body: JSON.stringify({ model: 'iris.5.gaze', input: { file_id: file }, hint: hintFor(await fields(req)) }),
+    });
+    if (!res.ok) return refused(res);
+    return json({ job: ((await res.json()) as { id: string }).id }, 202);
+  }
+
+  // Step 3: the result. The clip is deleted as soon as there is one.
+  const job = path.match(/^\/read\/([\w-]{6,80})$/)?.[1];
+  if (method === 'GET' && job) {
+    if (tooFast(req)) return SLOW();
+    const res = await speak(key, `/sign/translations/${job}`);
     if (!res.ok) return refused(res);
     const t = (await res.json()) as Record<string, unknown>;
+    const from = url.searchParams.get('file') ?? '';
+    if (['completed', 'failed', 'canceled'].includes(String(t.status)) && /^file_[\w-]{4,80}$/.test(from)) ctx.waitUntil?.(desk(env, 'toss', { id: from }));
     return json({ id: t.id, status: t.status, text: t.text ?? '', confidence: t.confidence ?? null, model: t.model, segments: t.segments ?? [] });
   }
 
   // A correction helps IRIS read the next signer. Sent only when the signer says yes.
   if (post && path === '/feedback') {
-    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const body = await fields(req);
     const segment = clean(body.segment_id, 80);
     if (!/^[\w-]{6,80}$/.test(segment)) return problem(400, 'segment', 'Unknown segment.');
+    if (!(await spend(env, req, 'fix', 40, 400))) return LIMIT();
     const correction = clean(body.correction, 500);
-    const res = await speak(env, '/feedback', {
+    const res = await speak(key, '/feedback', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ segment_id: segment, rating: correction ? 'bad' : 'good', ...(correction ? { correction } : {}) }),
@@ -160,45 +259,40 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
   // Reply links: the office answers in writing, the signer sees it in ASL.
   if (post && path === '/letters') {
     if (!(await spend(env, req, 'letter', 20, 500))) return LIMIT();
-    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
-    const letter: Stored = {
-      key: id(18), form: clean(body.form, 12), subject: clean(body.subject, 120), from: clean(body.from, 80), at: Date.now(), replies: [],
-    };
-    const slug = id();
-    await env.DATA.put(`l:${slug}`, JSON.stringify(letter), { expirationTtl: MONTH });
-    return json({ id: slug, key: letter.key, url: `${url.origin}/r/${slug}` }, 201);
+    const body = await fields(req);
+    const made = { id: id(), key: id(18) };
+    await desk(env, 'letter', { ...made, form: clean(body.form, 12), subject: clean(body.subject, 120), from: clean(body.from, 80) });
+    return json({ ...made, url: `${url.origin}/r/${made.id}` }, 201);
   }
 
   const reply = path.match(/^\/letters\/([\w-]{8,24})(\/replies)?$/);
-  if (reply) {
-    const stored = await env.DATA.get<Stored>(`l:${reply[1]}`, 'json');
-    if (!stored) return problem(404, 'gone', 'This letter is no longer here. Reply links work for 30 days.');
-    if (post && reply[2]) {
-      if (stored.replies.length >= 10) return problem(409, 'full', 'This letter already has ten replies. Please write to the sender.');
-      const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
-      const next = { at: Date.now(), by: clean(body.by, 80), booked: clean(body.booked, 20), text: clean(body.text, 600) };
-      if (!next.text && !next.booked) return problem(400, 'empty', 'Write a reply first.');
-      stored.replies.push(next);
-      await env.DATA.put(`l:${reply[1]}`, JSON.stringify(stored), { expirationTtl: MONTH });
-      return json({ ok: true }, 201);
-    }
-    if (!post && !reply[2]) {
-      const mine = url.searchParams.get('key') === stored.key;
-      return json({ form: stored.form, subject: stored.subject, from: stored.from, at: stored.at, ...(mine ? { replies: stored.replies } : {}) });
-    }
+  if (reply && post && reply[2]) {
+    const body = await fields(req);
+    const booked = ['booked', 'working', 'question'].includes(String(body.booked)) ? String(body.booked) : '';
+    const text = clean(body.text, 600);
+    if (!text && !booked) return problem(400, 'empty', 'Write a reply first.');
+    if (!(await spend(env, req, 'reply', 30, 1000))) return LIMIT();
+    const said = await desk<string>(env, 'reply', { id: reply[1], by: clean(body.by, 80), booked, text });
+    if (said === 'full') return problem(409, 'full', 'This letter already has ten replies. Please write to the sender.');
+    if (said === 'ok') return json({ ok: true }, 201);
   }
+  if (reply && method === 'GET' && !reply[2]) {
+    const letter = await desk<Letter | null>(env, 'read', { id: reply[1], key: url.searchParams.get('key') });
+    if (letter) return json(letter);
+  }
+  if (reply) return problem(404, 'gone', 'This letter is no longer here. Reply links work for 30 days.');
 
   return problem(404, 'not_found', 'Nothing here.');
 }
 
 export default {
-  async fetch(req: Request, env: Env): Promise<Response> {
+  async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
     if (url.pathname.startsWith('/api/')) {
       try {
-        return await api(req, env, url);
+        return await api(req, env, ctx, url);
       } catch (e) {
-        console.error('api', url.pathname, e instanceof Error ? e.message : 'unknown');
+        console.error('api', url.pathname.split('/').slice(0, 3).join('/'), e instanceof Error ? e.message : 'unknown');
         return problem(500, 'internal', 'Something went wrong on our side. Your answers are still on your screen.');
       }
     }

@@ -1,94 +1,266 @@
-import test from 'node:test';
+// The real Worker and its real desk (with a database in memory). Only Sign-Speak is pretend.
+import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
-import worker, { SESSION, type Env } from '../src/index.ts';
+// @ts-expect-error plain JavaScript helper
+import { localDesk } from '../dev/desk.mjs';
+import worker, { Desk, SESSION, type Env } from '../src/index.ts';
 
-function setup(reply: (url: string, init: RequestInit) => Response) {
-  const store = new Map<string, string>();
-  const calls: { url: string; init: RequestInit }[] = [];
+const KEY = 's8k_sk_test';
+const SITE = 'https://sign.test';
+type Sent = { url: string; method: string; headers: Record<string, string>; body: any };
+
+function setup(reply: (sent: Sent) => Response = signSpeak(), limits: Partial<Env> = {}) {
+  const sent: Sent[] = [];
   globalThis.fetch = (async (url: string, init: RequestInit = {}) => {
-    calls.push({ url: String(url), init });
-    return reply(String(url), init);
+    const body = init.body instanceof ReadableStream ? new Uint8Array(await new Response(init.body).arrayBuffer()) : init.body;
+    const one = { url: String(url), method: init.method ?? 'GET', headers: (init.headers ?? {}) as Record<string, string>, body };
+    sent.push(one);
+    return reply(one);
   }) as typeof fetch;
-  const env = {
-    ASSETS: { fetch: async (u: URL | Request) => new Response(`asset ${new URL(u instanceof Request ? u.url : u).pathname}`) },
-    DATA: {
-      get: async (k: string, type?: string) => (store.has(k) ? (type === 'json' ? JSON.parse(store.get(k)!) : store.get(k)) : null),
-      put: async (k: string, v: string) => void store.set(k, v),
-    },
-    SIGN_SPEAK_API_KEY: 's8k_sk_test', CALLS_PER_VISITOR: '2', CALLS_PER_DAY: '3', READS_PER_VISITOR: '2', READS_PER_DAY: '9',
-  } as unknown as Env;
-  const go = (path: string, init: RequestInit & { ip?: string } = {}) => worker.fetch!(
-    new Request(`https://sign.test${path}`, { ...init, headers: { 'cf-connecting-ip': init.ip ?? '1.1.1.1', origin: 'https://sign.test', ...(init.headers as object) } }) as never,
-    env, {} as never) as Promise<Response>;
-  return { go, calls, store };
+  const vars = { SIGN_SPEAK_API_KEY: KEY, CALLS_PER_VISITOR: '9', CALLS_PER_DAY: '9', CALL_MINUTES: '10', CALL_MINUTES_PER_DAY: '100', READS_PER_VISITOR: '9', READS_PER_DAY: '9', ...limits };
+  const local = localDesk(Desk, vars);
+  const env = { ...vars, DESK: local.namespace, ASSETS: { fetch: async (u: URL | Request) => new Response(`asset ${new URL(u instanceof Request ? u.url : u).pathname}`) } } as unknown as Env;
+  const later: Promise<unknown>[] = [];
+  const go = async (path: string, init: RequestInit & { ip?: string } = {}) => {
+    const res = await (worker.fetch!(
+      new Request(`${SITE}${path}`, { ...init, headers: { 'cf-connecting-ip': init.ip ?? '1.1.1.1', origin: SITE, ...(init.headers as object) } }) as never,
+      env, { waitUntil: (p: Promise<unknown>) => later.push(p) } as never) as Promise<Response>);
+    await Promise.all(later);
+    return res;
+  };
+  return { go, sent, local, post: (path: string, body: unknown = {}, ip?: string) => go(path, { method: 'POST', body: JSON.stringify(body), ip }) };
 }
-const grant = () => Response.json({ id: 'cs_1', client_secret: { value: 's8k_cs_x', expires_at: 1 }, ice_servers: [], session: {} });
 
-test('a call gets a one-use secret, never the key', async () => {
-  const { go, calls } = setup(grant);
-  const res = await go('/api/call', { method: 'POST' });
-  const body = await res.text();
-  assert.equal(res.status, 200);
-  assert.ok(body.includes('s8k_cs_x') && !body.includes('s8k_sk_test'));
-  const sent = JSON.parse(String(calls[0].init.body));
-  assert.deepEqual(sent.session, SESSION);
-  assert.equal((calls[0].init.headers as Record<string, string>)['sign-speak-beta'], 'sign-activity-detection');
+/** Sign-Speak's side, as the docs describe it. */
+const signSpeak = (over: Record<string, (s: Sent) => Response> = {}) => {
+  let n = 0;
+  return (s: Sent) => {
+    const path = new URL(s.url).pathname.replace('/v1', '');
+    for (const [k, f] of Object.entries(over)) if (`${s.method} ${path}`.startsWith(k)) return f(s);
+    if (path === '/realtime/client_secrets') return Response.json({ id: 'cs_1', client_secret: { value: `s8k_cs_${++n}`, expires_at: 1 }, ice_servers: [{ urls: 'turn:x' }] });
+    if (path === '/realtime/calls') return new Response('answer-sdp', { status: 201, headers: { location: `/v1/realtime/calls/call_${n}` } });
+    if (path === '/files') return Response.json({ id: 'file_abcd1234', status: 'processing' }, { status: 201 });
+    if (s.method === 'GET' && path.startsWith('/files/')) return Response.json({ id: 'file_abcd1234', status: 'ready', duration_sec: 6.2 });
+    if (path === '/sign/translations') return Response.json({ id: 'slrtx_12345678', status: 'queued' }, { status: 202 });
+    if (path.startsWith('/sign/translations/')) return Response.json({ id: 'slrtx_12345678', status: 'completed', text: 'On Tuesday.', confidence: 0.8, model: 'iris.5.gaze', segments: [{ id: 'seg_1' }], account: 'private' });
+    if (path === '/feedback') return Response.json({ id: 'fb_1' }, { status: 201 });
+    return new Response(null, { status: 204 });
+  };
+};
+const clip = (bytes = 5000, type = 'video/webm;codecs=vp9') => ({ method: 'POST', headers: { 'content-type': type, 'content-length': String(bytes) }, body: new Uint8Array(bytes).fill(7) });
+const text = async (r: Response) => ({ status: r.status, body: await r.text() });
+
+test('the browser gets a ticket, never a key or a secret', async () => {
+  const { go, sent } = setup();
+  const { status, body } = await text(await go('/api/call', { method: 'POST' }));
+  assert.equal(status, 200);
+  assert.ok(!/s8k_/.test(body), body);
+  assert.match(JSON.parse(body).call, /^[\w-]{20}$/);
+  assert.deepEqual(JSON.parse(body).ice_servers, [{ urls: 'turn:x' }]);
+  assert.deepEqual(JSON.parse(sent[0].body).session, SESSION);
+  assert.equal(sent[0].headers['sign-speak-beta'], 'sign-activity-detection');
 });
 
 test('the avatar is told to sign every word', () => {
   assert.equal(SESSION.slg.discourse_management, false);
 });
 
-test('caps: two calls per visitor, three per day', async () => {
-  const { go } = setup(grant);
-  const status = async (ip: string) => (await go('/api/call', { method: 'POST', ip })).status;
-  assert.deepEqual([await status('a'), await status('a'), await status('a'), await status('b'), await status('c')], [200, 200, 429, 200, 429]);
+test('a call from start to end goes through the server', async () => {
+  const { go, sent } = setup();
+  const { call } = await (await go('/api/call', { method: 'POST' })).json() as { call: string };
+  const answer = await go(`/api/call/${call}`, { method: 'POST', headers: { 'content-type': 'application/sdp' }, body: 'offer-sdp' });
+  assert.deepEqual(await text(answer), { status: 201, body: 'answer-sdp' });
+  assert.equal(answer.headers.get('location'), null);
+  assert.deepEqual([sent[1].headers.authorization, sent[1].body], ['Bearer s8k_cs_1', 'offer-sdp']);
+
+  await go(`/api/call/${call}`, { method: 'PATCH', body: 'a=candidate:1' });
+  assert.deepEqual([sent[2].method, sent[2].url, sent[2].headers.authorization, sent[2].body], ['PATCH', 'https://api.sign-speak.com/v1/realtime/calls/call_1', `Bearer ${KEY}`, 'a=candidate:1']);
+
+  assert.equal((await go(`/api/call/${call}`, { method: 'POST', body: 'offer-sdp' })).status, 410, 'a ticket works once');
+  assert.equal((await go(`/api/call/${call}`, { method: 'DELETE' })).status, 204);
+  assert.equal(sent.at(-1)!.method, 'DELETE');
+  const before = sent.length;
+  await go(`/api/call/${call}`, { method: 'DELETE' });
+  await go(`/api/call/${call}`, { method: 'PATCH', body: 'late' });
+  assert.equal(sent.length, before, 'nothing is sent for a call that is over');
 });
 
-test('another site cannot spend the key', async () => {
-  const { go, calls } = setup(grant);
+test('the server hangs up a call that nobody ended', async () => {
+  mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 28, 12) });
+  const { go, sent, local } = setup();
+  const { call } = await (await go('/api/call', { method: 'POST' })).json() as { call: string };
+  await go(`/api/call/${call}`, { method: 'POST', body: 'offer' });
+  assert.equal(local.alarm, Date.now() + 10 * 60_000);
+  mock.timers.tick(5 * 60_000);
+  await local.desk.alarm();
+  assert.ok(!sent.some((s) => s.method === 'DELETE'));
+  mock.timers.tick(5 * 60_000 + 1);
+  await local.desk.alarm();
+  assert.deepEqual([sent.at(-1)!.method, sent.at(-1)!.url], ['DELETE', 'https://api.sign-speak.com/v1/realtime/calls/call_1']);
+  const before = sent.length;
+  await local.desk.alarm();
+  assert.equal(sent.length, before);
+  mock.timers.reset();
+});
+
+test('the key is only ever sent to Sign-Speak', async () => {
+  const { go, sent } = setup(signSpeak({ 'POST /realtime/calls': () => new Response('x', { status: 201, headers: { location: 'https://evil.test/call' } }) }));
+  const { call } = await (await go('/api/call', { method: 'POST' })).json() as { call: string };
+  assert.equal((await go(`/api/call/${call}`, { method: 'POST', body: 'offer' })).status, 502);
+  await go(`/api/call/${call}`, { method: 'DELETE' });
+  assert.ok(sent.every((s) => new URL(s.url).hostname === 'api.sign-speak.com'));
+});
+
+test('limits hold for one visitor, for everybody, and in a burst', async () => {
+  const { post } = setup(signSpeak(), { CALLS_PER_VISITOR: '2', CALLS_PER_DAY: '3' });
+  const burst = await Promise.all(Array.from({ length: 8 }, () => post('/api/call')));
+  assert.equal(burst.filter((r) => r.status === 200).length, 2);
+  assert.deepEqual([(await post('/api/call', {}, '2.2.2.2')).status, (await post('/api/call', {}, '3.3.3.3')).status], [200, 429]);
+});
+
+test('one home network counts as one visitor', async () => {
+  const { post } = setup(signSpeak(), { CALLS_PER_VISITOR: '1' });
+  const ask = async (ip: string) => (await post('/api/call', {}, ip)).status;
+  assert.deepEqual([await ask('2001:db8:1:2:aaaa::1'), await ask('2001:db8:1:2:bbbb:0:0:9'), await ask('2001:0db8:0001:0003::1')], [200, 429, 200]);
+});
+
+test('no new calls once the minutes for the day are used', async () => {
+  mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 28, 12) });
+  const { go, post } = setup(signSpeak(), { CALL_MINUTES_PER_DAY: '15' });
+  const start = async () => {
+    const res = await post('/api/call');
+    if (res.status !== 200) return res.status;
+    const { call } = await res.json() as { call: string };
+    await go(`/api/call/${call}`, { method: 'POST', body: 'offer' });
+    return call;
+  };
+  const first = await start();
+  mock.timers.tick(60_000);
+  await go(`/api/call/${first}`, { method: 'DELETE' }); // 1 minute used
+  await start(); // open: counts as 10
+  await start(); // open: counts as 10
+  assert.equal(await start(), 429);
+  mock.timers.tick(24 * 60 * 60_000);
+  assert.equal(typeof await start(), 'string');
+  mock.timers.reset();
+});
+
+test('another site, or a script without a site, cannot spend the key', async () => {
+  const { go, sent } = setup();
   assert.equal((await go('/api/call', { method: 'POST', headers: { origin: 'https://evil.test' } })).status, 403);
-  assert.equal(calls.length, 0);
+  assert.equal((await go('/api/call', { method: 'POST', headers: { origin: '' } })).status, 403);
+  assert.equal(sent.length, 0);
 });
 
-test('the second reading carries the question as a hint', async () => {
-  const { go, calls } = setup(() => Response.json({ id: 'slrtx_12345678', status: 'queued' }, { status: 202 }));
-  const res = await go('/api/read?letter=interpreter&q=when', { method: 'POST', headers: { 'content-type': 'video/webm;codecs=vp9' }, body: new Uint8Array(5000) });
-  assert.equal(res.status, 202);
-  const sent = JSON.parse(String(calls[0].init.body));
-  assert.equal(sent.model, 'iris.5.gaze');
-  assert.equal(sent.input.mime_type, 'video/webm');
-  assert.match(sent.hint, /What day and time is it\?/);
-  assert.equal((await go('/api/read', { method: 'POST', headers: { 'content-type': 'text/plain' }, body: 'x' })).status, 415);
+test('a clip is passed on, read with the question as a hint, and then deleted', async () => {
+  const { go, post, sent } = setup();
+  const up = await go('/api/read', clip());
+  assert.deepEqual([up.status, await up.json()], [202, { file: 'file_abcd1234' }]);
+  const form = Buffer.from(sent[0].body).toString('latin1');
+  assert.ok(form.indexOf('name="purpose"\r\n\r\ninput') > 0 && form.indexOf('name="purpose"') < form.indexOf('name="file"'));
+  assert.equal(form.split('\x07').length - 1, 5000, 'every byte of the clip arrives');
+  assert.ok(form.endsWith('--\r\n'));
+
+  const job = await post('/api/read/file_abcd1234', { letter: 'interpreter', q: 'when' });
+  assert.deepEqual([job.status, await job.json()], [202, { job: 'slrtx_12345678' }]);
+  const asked = JSON.parse(sent.at(-1)!.body);
+  assert.deepEqual([asked.model, asked.input], ['iris.5.gaze', { file_id: 'file_abcd1234' }]);
+  assert.match(asked.hint, /What day and time is it\?/);
+  assert.equal(sent.at(-1)!.headers['idempotency-key'], 'file_abcd1234');
+
+  const done = await (await go('/api/read/slrtx_12345678?file=file_abcd1234')).json() as Record<string, unknown>;
+  assert.deepEqual([done.text, done.status, done.account], ['On Tuesday.', 'completed', undefined]);
+  assert.deepEqual([sent.at(-1)!.method, sent.at(-1)!.url], ['DELETE', 'https://api.sign-speak.com/v1/files/file_abcd1234']);
+});
+
+test('a clip that is still being checked has to wait, and a long one is never read', async () => {
+  let file: object = { status: 'processing' };
+  const { go, post, sent } = setup(signSpeak({ 'GET /files/': () => Response.json(file) }));
+  await go('/api/read', clip());
+  assert.deepEqual(await (await post('/api/read/file_abcd1234')).json(), { status: 'processing' });
+  for (const bad of [{ status: 'ready', duration_sec: 14_000 }, { status: 'ready', duration_sec: null }, { status: 'ready' }, { status: 'rejected' }]) {
+    file = bad;
+    assert.equal((await post('/api/read/file_abcd1234')).status, 422, JSON.stringify(bad));
+  }
+  assert.ok(!sent.some((s) => s.url.endsWith('/sign/translations')));
+  assert.equal(sent.at(-1)!.method, 'DELETE');
+});
+
+test('a clip that nobody came back for is deleted after ten minutes', async () => {
+  mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 28, 12) });
+  const { go, sent, local } = setup();
+  await go('/api/read', clip());
+  mock.timers.tick(9 * 60_000);
+  await local.desk.alarm();
+  assert.ok(!sent.some((s) => s.method === 'DELETE'));
+  mock.timers.tick(61_000);
+  await local.desk.alarm();
+  assert.equal(sent.at(-1)!.method, 'DELETE');
+  mock.timers.reset();
+});
+
+test('only short video clips are accepted', async () => {
+  const { go, sent } = setup();
+  assert.equal((await go('/api/read', clip(5000, 'text/plain'))).status, 415);
+  assert.equal((await go('/api/read', clip(10))).status, 413);
+  assert.equal((await go('/api/read', { ...clip(), headers: { 'content-type': 'video/mp4', 'content-length': '90000000' } })).status, 413);
+  assert.equal(sent.length, 0);
 });
 
 test('upstream trouble becomes a plain message with a way forward', async () => {
   const { go } = setup(() => Response.json({ error: { code: 'insufficient_credits', message: 'secret detail' } }, { status: 402 }));
-  const res = await go('/api/call', { method: 'POST' });
-  const body = (await res.json()) as { error: { code: string; message: string } };
-  assert.equal(res.status, 503);
-  assert.equal(body.error.code, 'insufficient_credits');
-  assert.match(body.error.message, /type your answer/);
-  assert.ok(!body.error.message.includes('secret detail'));
+  const { status, body } = await text(await go('/api/call', { method: 'POST' }));
+  assert.equal(status, 503);
+  assert.match(body, /insufficient_credits.*type your answer/);
+  assert.ok(!body.includes('secret detail'));
 });
 
 test('reply link: only the signer can read the replies', async () => {
-  const { go } = setup(grant);
-  const made = (await (await go('/api/letters', { method: 'POST', body: JSON.stringify({ form: 'SH-1', subject: 'Request', from: 'Maya' }) })).json()) as { id: string; key: string; url: string };
-  assert.match(made.url, /\/r\/[\w-]+$/);
-  assert.equal((await go(`/api/letters/${made.id}/replies`, { method: 'POST', body: JSON.stringify({ booked: 'yes', text: 'Booked with Acme.', by: 'Front desk' }) })).status, 201);
-  assert.equal((await go(`/api/letters/${made.id}/replies`, { method: 'POST', body: '{}' })).status, 400);
+  const { go, post } = setup();
+  const made = (await (await post('/api/letters', { form: 'SH-1', subject: 'Request', from: 'Maya' })).json()) as { id: string; key: string; url: string };
+  assert.equal(made.url, `${SITE}/r/${made.id}`);
+  assert.equal((await post(`/api/letters/${made.id}/replies`, { booked: 'booked', text: 'Booked with Acme.', by: 'Front desk' })).status, 201);
+  assert.equal((await post(`/api/letters/${made.id}/replies`, {})).status, 400);
+  assert.equal((await post(`/api/letters/${made.id}/replies`, { booked: '<b>' })).status, 400, 'only the three choices count');
   const open = (await (await go(`/api/letters/${made.id}`)).json()) as Record<string, unknown>;
   assert.equal(open.replies, undefined);
   assert.equal(open.subject, 'Request');
-  const mine = (await (await go(`/api/letters/${made.id}?key=${made.key}`)).json()) as { replies: { text: string }[] };
-  assert.equal(mine.replies[0].text, 'Booked with Acme.');
+  const mine = (await (await go(`/api/letters/${made.id}?key=${made.key}`)).json()) as { replies: Record<string, unknown>[] };
+  assert.deepEqual([mine.replies[0].text, mine.replies[0].booked, mine.replies[0].by], ['Booked with Acme.', 'booked', 'Front desk']);
   assert.equal((await go('/api/letters/doesnotexist')).status, 404);
 });
 
+test('two replies at the same moment are both kept, and ten are enough', async () => {
+  const { go, post } = setup();
+  const made = (await (await post('/api/letters', { form: 'SH-1', from: 'Maya' })).json()) as { id: string; key: string };
+  const all = await Promise.all(Array.from({ length: 12 }, (_, i) => post(`/api/letters/${made.id}/replies`, { text: `Reply ${i}` })));
+  assert.deepEqual([all.filter((r) => r.status === 201).length, all.filter((r) => r.status === 409).length], [10, 2]);
+  assert.equal(((await (await go(`/api/letters/${made.id}?key=${made.key}`)).json()) as { replies: unknown[] }).replies.length, 10);
+});
+
+test('letters are forgotten after 30 days', async () => {
+  mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 28, 12) });
+  const { go, post, local } = setup();
+  const made = (await (await post('/api/letters', { form: 'SH-1', from: 'Maya' })).json()) as { id: string };
+  await post(`/api/letters/${made.id}/replies`, { text: 'Hello' });
+  mock.timers.tick(30 * 24 * 60 * 60_000 + 1000);
+  assert.equal((await go(`/api/letters/${made.id}`)).status, 404);
+  await local.desk.alarm();
+  assert.equal((await post(`/api/letters/${made.id}/replies`, { text: 'Late' })).status, 404);
+  mock.timers.reset();
+});
+
 test('feedback needs a real segment id and marks corrections as bad reads', async () => {
-  const { go, calls } = setup(() => Response.json({ id: 'fb_1' }, { status: 201 }));
-  assert.equal((await go('/api/feedback', { method: 'POST', body: JSON.stringify({ segment_id: '../x' }) })).status, 400);
-  assert.equal((await go('/api/feedback', { method: 'POST', body: JSON.stringify({ segment_id: 'seg_0de2abc', correction: 'Tuesday' }) })).status, 200);
-  assert.deepEqual(JSON.parse(String(calls.at(-1)!.init.body)), { segment_id: 'seg_0de2abc', rating: 'bad', correction: 'Tuesday' });
+  const { post, sent } = setup();
+  assert.equal((await post('/api/feedback', { segment_id: '../x' })).status, 400);
+  assert.equal((await post('/api/feedback', { segment_id: 'seg_0de2abc', correction: 'Tuesday' })).status, 200);
+  assert.deepEqual(JSON.parse(sent.at(-1)!.body), { segment_id: 'seg_0de2abc', rating: 'bad', correction: 'Tuesday' });
+});
+
+test('pages come from the site files, and unknown routes say so', async () => {
+  const { go } = setup();
+  assert.equal((await text(await go('/r/abcdefgh'))).body, 'asset /reply');
+  assert.equal((await text(await go('/'))).body, 'asset /');
+  assert.equal((await go('/api/nothing')).status, 404);
+  assert.equal((await go('/api/call', { method: 'GET' })).status, 404);
 });

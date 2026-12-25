@@ -7,14 +7,19 @@ directory = "public"
 binding = "ASSETS"
 run_worker_first = ["/api/*", "/r/*"]
 
-# Counters for the caps below, and the reply links (30 days, then gone).
-# No signing video is ever stored.
-[[kv_namespaces]]
-binding = "DATA"
-id = "REPLACE_ME"
+# Counts, open calls and reply letters. No signing video is ever stored.
+[[durable_objects.bindings]]
+name = "DESK"
+class_name = "Desk"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Desk"]
 
 [vars]
-CALLS_PER_VISITOR = "30"
-CALLS_PER_DAY = "400"
-READS_PER_VISITOR = "120"
-READS_PER_DAY = "1500"
+CALLS_PER_VISITOR = "60"
+CALLS_PER_DAY = "300"
+CALL_MINUTES = "10"
+CALL_MINUTES_PER_DAY = "150"
+READS_PER_VISITOR = "80"
+READS_PER_DAY = "400"

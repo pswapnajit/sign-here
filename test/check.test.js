@@ -25,8 +25,12 @@ test('a "when" answer without a day or a time gets a second look', () => {
   assert.equal(missing('Anything at all.', undefined), null);
 });
 
+test('a yes has to be nothing but a yes', () => {
+  for (const t of ['Yes, but change Tuesday to Thursday.', 'Yes, not Tuesday.', 'Yes no.', 'Yes?', 'Okay, wait.', 'Okay, I do not understand.', 'Right, it is Thursday.', 'Good morning.', 'Fine, let me think.', 'Sure.', 'True.', 'I like turtles.']) assert.notEqual(reply(t), 'yes', t);
+});
+
 test('yes, no and again, but only from short replies', () => {
-  for (const t of ['Yes.', 'Yes, correct.', "That's right.", 'Right.', 'Exactly.', 'Yes, that is what I meant.']) assert.equal(reply(t), 'yes', t);
+  for (const t of ['Yes.', 'Yes, correct.', "That's right.", 'That’s right.', 'Right.', 'Exactly.', 'Yes yes.', 'Yes, that is what I meant.']) assert.equal(reply(t), 'yes', t);
   for (const t of ['No.', 'No, wrong.', "That's not right.", 'Wrong.', 'Not what I meant.']) assert.equal(reply(t), 'no', t);
   for (const t of ['Again.', 'Sign it again.', 'Please repeat.']) assert.equal(reply(t), 'again', t);
   for (const t of ['', 'I have a class on Monday.', 'Yes I have a meeting with my manager about the yearly review.']) assert.equal(reply(t), null, t);
@@ -43,3 +47,31 @@ test('two readings disagree on a detail or on the meaning', () => {
   assert.deepEqual(compare('It is on Tuesday at 2 pm.', 'It is on Thursday at 2 pm.'), { agree: false, why: 'details' });
   assert.deepEqual(compare('I have a job interview.', 'I need to go shopping with friends.'), { agree: false, why: 'meaning' });
 });
+
+const pairs = {
+  'the same thing in other words': [true, [
+    ['It is at 2 pm.', 'It is at 2:00 p.m.'],
+    ['It is at 2.', 'It is at 2 pm.'],
+    ['The class is on Tuesday, January 12, at 2 pm.', 'The class is on 1/12 at 2 pm.'],
+    ['On Jan 12.', 'On January 12th.'],
+    ['It is on Tuesdays at noon.', 'It is every Tuesday at noon.'],
+    ['It is in room 214.', 'It is in room 2 1 4.'],
+    ['It is in the science building, room 214.', 'It is in the Science Building, Room 214.'],
+    ['I want an interpreter in person, not on video.', 'I want an in-person interpreter instead of video.'],
+  ]],
+  'something the signer has to decide': [false, [
+    ['I want an interpreter in person, not on video.', 'I want an interpreter on video, not in person.'],
+    ['I do not want a Deaf interpreter.', 'I want a Deaf interpreter.'],
+    ["The sink isn't broken.", 'The sink is broken.'],
+    ['It is at 2 am.', 'It is at 2 pm.'],
+    ['It is on Tuesday at 2 pm.', 'It is every Tuesday at 2 pm.'],
+    ['It is at Baker Hall.', 'It is at Barker Hall.'],
+    ['My class is at the college at 2 pm.', 'My dog is at the vet at 2 pm.'],
+    ['I have a biology class at the college.', 'I have a chemistry test at the college.'],
+  ]],
+};
+for (const [name, [agree, list]] of Object.entries(pairs)) {
+  test(`two readings: ${name}`, () => {
+    for (const [a, b] of list) { assert.equal(compare(a, b).agree, agree, `${a} | ${b}`); assert.equal(compare(b, a).agree, agree, `${b} | ${a}`); }
+  });
+}

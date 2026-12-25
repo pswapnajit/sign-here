@@ -59,42 +59,88 @@ export function missing(text, needs) {
   return facts(text).some((f) => f.kind === 'date' || f.kind === 'time') ? null : 'a day or a time';
 }
 
-/** Reads a short signed or typed reply at the check step. */
+const YES = "yes|yeah|yep|yup|right|correct|exactly|that's right|that is right|that's correct|that is correct|that's it|that is it|that's what i mean|that is what i mean|that's what i meant|that is what i meant";
+
+/**
+ * Reads a short signed reply at the check step. A yes puts words on a letter,
+ * so it has to be nothing but a yes: "yes, but change Tuesday" is not one.
+ * @returns {'yes' | 'no' | 'again' | null}
+ */
 export function reply(/** @type {string} */ text) {
-  const t = text.toLowerCase().replace(/[^a-z' ]+/g, ' ').replace(/\s+/g, ' ').trim();
-  if (!t || t.split(' ').length > 7) return null;
-  if (/\b(again|redo|repeat|over|start over|sign it again)\b/.test(t)) return 'again';
-  if (/^(no|nope|not|wrong|incorrect|that's wrong|that is wrong|that's not)\b/.test(t) || /\b(wrong|not right|incorrect|not what i meant)\b/.test(t)) return 'no';
-  if (/^(yes|yeah|yep|yup|right|correct|exactly|good|perfect|ok|okay|true|that's right|that is right|that's correct|that is correct|that's what i meant|sure|fine)\b/.test(t)) return 'yes';
+  if (text.includes('?')) return null;
+  const t = text.toLowerCase().replace(/’/g, "'").replace(/[^a-z' ]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!t || t.split(' ').length > 9) return null;
+  if (new RegExp(`^(?:(?:${YES})(?: |$))+$`).test(t)) return 'yes';
+  if (/^(?:no|nope|not|wrong|incorrect|that's wrong|that is wrong|that's not)\b/.test(t) || /\b(?:wrong|not right|incorrect|not what i mean(?:t)?)\b/.test(t)) return 'no';
+  if (/^(?:please )?(?:again|repeat|sign it again|show me again|one more time)(?: please)?$/.test(t) || /\b(?:repeat (?:that|it)|sign (?:that|it) again)\b/.test(t)) return 'again';
   return null;
 }
 
-const SMALL = new Set('a an the and or but to of in on at for with is am are was were be been being it its it\'s this that there i me my we our you your he she they them their do does did have has had will would can could so as by from about just'.split(' '));
+const SMALL = new Set("a an the and or but to of in on at for with is am are was were be been being it its it's this that there i me my we our you your he she they them their do does did have has had will would can could so as by from about just please".split(' '));
 
-/** @param {string} text */
-function content(text) {
-  return new Set(text.toLowerCase().replace(/[^a-z0-9: ]+/g, ' ').split(/\s+/)
-    .map((w) => (w in NUMBER_WORDS ? String(NUMBER_WORDS[/** @type {keyof typeof NUMBER_WORDS} */ (w)]) : w))
-    .filter((w) => w && !SMALL.has(w))
-    .map((w) => w.replace(/(?:ing|ed|es|s)$/, '')));
+const number = (/** @type {string} */ w) => (w in NUMBER_WORDS ? String(NUMBER_WORDS[/** @type {keyof typeof NUMBER_WORDS} */ (w)]) : w);
+const stem = (/** @type {string} */ w) => w.replace(/(?:ing|ed|es|s)$/, '');
+/** "room 2 1 4" is how a finger-spelled number can come back. */
+const joined = (/** @type {string} */ text) => text.replace(/\b\d(?: \d)+\b/g, (m) => m.replace(/ /g, ''));
+
+/** The words that carry the meaning, without the details, which are compared on their own. */
+function content(/** @type {string} */ text, /** @type {{ text: string, at: number }[]} */ details) {
+  let rest = text;
+  for (const f of [...details].reverse()) rest = `${rest.slice(0, f.at)} ${rest.slice(f.at + f.text.length)}`;
+  return new Set(rest.toLowerCase().replace(/[^a-z0-9: ]+/g, ' ').split(/\s+/).map(number).filter((w) => w && !SMALL.has(w)).map(stem));
 }
 
+/** The word each "not" is about. "In person, not on video" and "on video, not in person" share every word. */
+function negated(/** @type {string} */ text) {
+  const words = text.toLowerCase().replace(/’/g, "'").replace(/\bcan't\b/g, 'can not').replace(/\bwon't\b/g, 'will not').replace(/n't\b/g, ' not').replace(/\b(?:instead of|rather than)\b/g, 'not')
+    .replace(/[^a-z0-9' ]+/g, ' ').split(/\s+/).filter(Boolean);
+  const found = new Set();
+  words.forEach((w, i) => {
+    if (!['not', 'no', 'never', 'without', 'cannot'].includes(w)) return;
+    const about = words.slice(i + 1).find((x) => !SMALL.has(x));
+    if (about) found.add(stem(number(about)));
+  });
+  return found;
+}
+
+const MONTHS = 'january february march april may june july august september october november december'.split(' ');
+
+/** One spelling for each detail, so "2 pm" and "2:00 p.m." are the same. */
 export const factKey = (/** @type {{ kind: string, text: string }} */ f) => f.text.toLowerCase()
-  .replace(/\b([a-z]+)\b/g, (w) => (w in NUMBER_WORDS ? String(NUMBER_WORDS[/** @type {keyof typeof NUMBER_WORDS} */ (w)]) : w))
-  .replace(/(\d+)(?:st|nd|rd|th)\b/g, '$1').replace(/[.,\s]/g, '').replace(/^(?:next|this)/, '');
+  .replace(/^(\d{1,2})\/(\d{1,2})/, (m, month, day) => (MONTHS[month - 1] ? `${MONTHS[month - 1]} ${day}` : m))
+  .replace(/\b(jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\b\.?/, (m) => MONTHS.find((x) => x.startsWith(m.slice(0, 3))) ?? m)
+  .replace(/\b[a-z]+\b/g, number)
+  .replace(new RegExp(`^${DAY},?\\s+(?=(?:${MONTHS.join('|')})\\b)`), '') // the weekday only repeats what the date says
+  .replace(/^((?:mon|tues|wednes|thurs|fri|satur|sun)day)s$/, 'every $1')
+  .replace(/(\d+)(?:st|nd|rd|th)\b/g, '$1').replace(/:00\b/g, '').replace(/o['’]clock/, '').replace(/^(?:next|this|in the)\s/, '').replace(/[.,\s/]/g, '');
+
+/** "At 2" and "2 pm" can both be true. "2 am" and "2 pm" cannot. */
+const sameFact = (/** @type {string} */ a, /** @type {string} */ b) => a === b
+  || (a.replace(/[ap]m$/, '') === b.replace(/[ap]m$/, '') && /[ap]m$/.test(a) !== /[ap]m$/.test(b));
+
+const sameAll = (/** @type {string[]} */ a, /** @type {string[]} */ b) => a.every((x) => b.some((y) => sameFact(x, y))) && b.every((y) => a.some((x) => sameFact(x, y)));
 
 /**
- * Two models read the same signing. Do they agree?
+ * Two models read the same signing. Do they agree? This only decides whether
+ * to ask the signer, so when in doubt it says no.
  * @param {string} first @param {string} second
- * @returns {{ agree: boolean, why: 'details' | 'meaning' | null }}
+ * @returns {{ agree: boolean, why: 'details' | 'not' | 'meaning' | null }}
  */
 export function compare(first, second) {
   if (!second.trim()) return { agree: true, why: null };
-  const details = (/** @type {string} */ t) => new Set(facts(t).filter((f) => f.kind !== 'name').map(factKey));
-  const [a, b] = [details(first), details(second)];
-  if (a.size !== b.size || [...a].some((x) => !b.has(x))) return { agree: false, why: 'details' };
-  const [x, y] = [content(first), content(second)];
+  const [one, two] = [joined(first), joined(second)];
+  const [a, b] = [facts(one), facts(two)];
+  const keys = (/** @type {typeof a} */ list, /** @type {boolean} */ names) => list.filter((f) => (f.kind === 'name') === names).map(factKey);
+  if (!sameAll(keys(a, false), keys(b, false))) return { agree: false, why: 'details' };
+  // A name can be written small in one reading, so names only count when both have some.
+  const [n, m] = [keys(a, true), keys(b, true)];
+  if (n.length && m.length && !sameAll(n, m)) return { agree: false, why: 'details' };
+  const [no, nor] = [negated(first), negated(second)];
+  if (no.size !== nor.size || [...no].some((w) => !nor.has(w))) return { agree: false, why: 'not' };
+  const plain = (/** @type {typeof a} */ list) => list.filter((f) => f.kind !== 'name');
+  const [x, y] = [content(one, plain(a)), content(two, plain(b))];
+  const least = Math.min(x.size, y.size);
   const shared = [...x].filter((w) => y.has(w)).length;
-  const overlap = shared / Math.max(1, Math.min(x.size, y.size));
-  return overlap >= 0.5 ? { agree: true, why: null } : { agree: false, why: 'meaning' };
+  const same = least ? shared / least >= 0.5 : x.size === y.size || plain(a).length > 0;
+  return same ? { agree: true, why: null } : { agree: false, why: 'meaning' };
 }

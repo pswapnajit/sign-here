@@ -1,4 +1,4 @@
-// Local server: the real Worker code, the static files, an in-memory store,
+// Local server: the real Worker code, the static files, a desk in memory,
 // and /dev for the layout mock. Uses SIGN_SPEAK_API_KEY from .env if present.
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -9,7 +9,8 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const envFile = join(root, '.env');
 const key = existsSync(envFile) ? (readFileSync(envFile, 'utf8').match(/^SIGN_SPEAK_API_KEY=(.+)$/m)?.[1] ?? '').trim() : '';
-const { default: worker } = await import('../src/index.ts');
+const { localDesk } = await import('../dev/desk.mjs');
+const { default: worker, Desk } = await import('../src/index.ts');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json', '.mp4': 'video/mp4', '.woff2': 'font/woff2', '.jpg': 'image/jpeg', '.png': 'image/png' };
 
 // The same headers as the live site, so a blocked script or video shows up here first.
@@ -34,18 +35,19 @@ async function asset(pathname, range) {
   } catch { return new Response('Not found', { status: 404 }); }
 }
 
-const store = new Map();
+const vars = { SIGN_SPEAK_API_KEY: key, CALLS_PER_VISITOR: '500', CALLS_PER_DAY: '500', CALL_MINUTES: '10', CALL_MINUTES_PER_DAY: '600', READS_PER_VISITOR: '500', READS_PER_DAY: '500' };
+const local = localDesk(Desk, vars);
 const env = {
+  ...vars, DESK: local.namespace,
   ASSETS: { fetch: (r) => asset(new URL(r instanceof Request ? r.url : r).pathname, r instanceof Request ? r.headers.get('range') : null) },
-  DATA: { get: async (k, t) => (store.has(k) ? (t === 'json' ? JSON.parse(store.get(k)) : store.get(k)) : null), put: async (k, v) => void store.set(k, v) },
-  SIGN_SPEAK_API_KEY: key, CALLS_PER_VISITOR: '500', CALLS_PER_DAY: '500', READS_PER_VISITOR: '500', READS_PER_DAY: '500',
 };
+setInterval(() => { if (local.alarm && Date.now() >= local.alarm) { local.alarm = null; local.desk.alarm(); } }, 5000);
 const port = Number(process.env.PORT ?? 5210);
 http.createServer(async (req, res) => {
   const chunks = [];
   for await (const c of req) chunks.push(c);
   const request = new Request(`http://localhost:${port}${req.url}`, { method: req.method, headers: req.headers, body: chunks.length ? Buffer.concat(chunks) : undefined });
-  const out = req.url.startsWith('/dev/') ? await asset(new URL(request.url).pathname) : await worker.fetch(request, env, {});
+  const out = req.url.startsWith('/dev/') ? await asset(new URL(request.url).pathname) : await worker.fetch(request, env, { waitUntil: (p) => p.catch(() => {}) });
   res.writeHead(out.status, Object.fromEntries(out.headers));
   res.end(Buffer.from(await out.arrayBuffer()));
 }).listen(port, () => console.log(`http://localhost:${port}  key: ${key ? 'yes' : 'no'}`));

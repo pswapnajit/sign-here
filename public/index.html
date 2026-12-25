@@ -30,6 +30,11 @@
       <div class="home-words">
         <h1 id="home-title">Before your name goes on English, see it in ASL.</h1>
         <p class="lede">Sign Here asks each question in ASL. You sign the answer. It writes the English, signs it back to you, and waits for your yes.</p>
+        <div class="demo" id="demo" hidden>
+          <button class="big flagged" id="demo-go" type="button">Watch a sample signer do it</button>
+          <p class="tag">No camera needed. It fills in a letter by itself, live, in about two minutes. By pressing it you agree to Sign-Speak's <a href="https://www.sign-speak.com/legal/customer" target="_blank" rel="noopener">user agreement</a> and <a href="https://www.sign-speak.com/legal/privacy" target="_blank" rel="noopener">privacy policy</a>.</p>
+        </div>
+        <h2 class="pick-one">Or do your own</h2>
         <div class="cards" id="cards"></div>
         <button class="linkish" id="resume" type="button" hidden></button>
       </div>
@@ -41,19 +46,14 @@
         </div>
         <figcaption id="intro-caption"></figcaption>
         <p class="tag">Signing avatar: AI, by Sign-Speak</p>
-        <div class="demo" id="demo" hidden>
-          <p><b>No camera, or you do not sign?</b> Watch a sample signer fill in a letter. It takes about a minute.</p>
-          <button class="big" id="demo-go" type="button">Show me with a sample signer</button>
-          <p class="tag">Uses Sign-Speak's AI, under its <a href="https://www.sign-speak.com/legal/customer" target="_blank" rel="noopener">terms</a> and <a href="https://www.sign-speak.com/legal/privacy" target="_blank" rel="noopener">privacy policy</a>. No camera is used.</p>
-        </div>
       </figure>
 
       <div class="limits">
-        <h2>Good to know</h2>
+        <div class="with-asl"><h2>Good to know</h2><div data-asl="limits"></div></div>
         <ul>
           <li><b>It does not replace an interpreter.</b> The first letter helps you ask for one.</li>
           <li><b>You decide.</b> Your words are not rewritten, and nothing is sent for you.</li>
-          <li><b>The signing is AI and can be wrong.</b> That is why you check every line.</li>
+          <li><b>The signing is AI and can be wrong.</b> That is why you check every answer.</li>
           <li><b>Not for emergencies,</b> medical decisions, the police, courts or loans.</li>
         </ul>
         <p class="honest">Made by a hearing designer who does not sign. Deaf signers have not tested it yet. If you use ASL, please <a href="https://github.com/pswapnajit/sign-here/issues">tell me what to fix</a>.</p>
@@ -66,6 +66,7 @@
         <button class="back" type="button" data-go="home">Back</button>
         <h1 id="setup-title"></h1>
         <p class="lede" id="setup-lede">Names are safer to type. You will sign the rest.</p>
+        <div data-asl="setup"></div>
 
         <div id="own" hidden>
           <label class="field"><span>Paste your questions, one on each line</span>
@@ -75,10 +76,12 @@
         <div id="typed"></div>
 
         <fieldset class="consent">
-          <legend>Your video</legend>
-          <p>Your camera video goes to <b>Sign-Speak</b>, the company whose AI reads ASL. Their terms let them keep it and use it to improve their AI. <b>Sign Here does not save your video.</b> Clips stay in this browser tab until you close it.</p>
+          <legend>Your video and your words</legend>
+          <div data-asl="consent"></div>
+          <p>Your video, and the words the avatar signs to you, go to <b>Sign-Speak</b>, the company whose AI reads and signs ASL. Their terms let them keep both and use them to improve their AI.</p>
+          <p><b>Sign Here does not save your video.</b> Your clips stay in this browser tab until you close it. A copy of each one passes through our server on its way to Sign-Speak.</p>
           <p>Check that nobody else is in view.</p>
-          <label class="check"><input type="checkbox" id="agree"> <span>I agree to Sign-Speak's <a href="https://www.sign-speak.com/legal/customer" target="_blank" rel="noopener">terms</a> and <a href="https://www.sign-speak.com/legal/privacy" target="_blank" rel="noopener">privacy policy</a>.</span></label>
+          <label class="check"><input type="checkbox" id="agree"> <span>I agree to Sign-Speak's <a href="https://www.sign-speak.com/legal/customer" target="_blank" rel="noopener">user agreement</a> and <a href="https://www.sign-speak.com/legal/privacy" target="_blank" rel="noopener">privacy policy</a>.</span></label>
           <label class="check"><input type="checkbox" id="teach"> <span>When I fix a word, also send the fix to Sign-Speak, to help it read the next signer. (Optional)</span></label>
         </fieldset>
 
@@ -108,8 +111,11 @@
           </div>
         </div>
 
-        <p class="cue" id="cue" role="status" aria-live="polite"></p>
-        <p class="caption" id="caption"></p>
+        <div class="say" role="status" aria-atomic="true">
+          <p class="cue" id="cue" tabindex="-1"></p>
+          <p class="caption" id="caption"></p>
+        </div>
+        <p class="script" id="script" hidden></p>
         <div class="chips" id="chips"></div>
         <div class="second" id="second" hidden></div>
         <div class="fixer" id="fixer" hidden>
@@ -126,7 +132,8 @@
     <section class="view done" id="done" aria-labelledby="done-title" hidden>
       <div class="done-head">
         <h1 id="done-title">Your letter is ready.</h1>
-        <p class="lede">You checked every line. Now it can go.</p>
+        <p class="lede" id="done-lede"></p>
+        <div data-asl="done"></div>
       </div>
       <div class="copies">
         <article class="paper theirs" id="theirs" aria-label="The copy you send"></article>
@@ -134,17 +141,24 @@
           <div class="replies" id="replies" hidden></div>
           <div class="done-stage" id="done-stage" hidden>
             <div class="stage-box"><video id="done-avatar" playsinline muted autoplay></video></div>
-            <p class="caption" id="done-caption"></p>
+            <p class="caption" id="done-caption" role="status"></p>
+            <button class="quiet" id="done-stop" type="button">Stop</button>
           </div>
           <div class="row col">
+            <button class="big flagged" id="watch-letter" type="button">Watch the whole letter in ASL</button>
             <button class="big go" id="copy" type="button">Copy the letter</button>
             <a class="big" id="mail" href="#">Open in my email</a>
             <button class="big" id="print" type="button">Print</button>
           </div>
           <label class="check" id="reply-row"><input type="checkbox" id="want-reply"> <span><b>Add a reply link.</b> They answer in writing on a short form, and you see the answer here in ASL. The link works for 30 days.</span></label>
+          <p class="error" id="reply-error" role="alert"></p>
           <label class="check" id="rights-row"><input type="checkbox" id="want-rights"> <span><b>Mention my rights (US).</b> Adds two sentences about the ADA, with a link to ada.gov.</span></label>
           <div class="mine" id="mine"></div>
           <button class="linkish" id="again" type="button">Start another letter</button>
+          <div class="erase" id="erase" hidden>
+            <p>This erases this letter from this browser. Copy or print it first if you need it.</p>
+            <div class="row"><button class="big" id="erase-no" type="button">Keep it</button><button class="big danger" id="erase-yes" type="button">Erase and start again</button></div>
+          </div>
         </div>
       </div>
     </section>
@@ -152,7 +166,7 @@
 
   <aside class="log" id="log" hidden aria-label="What the API returned">
     <div class="log-head"><h2>What the API returned</h2><button class="quiet" id="close-log" type="button">Close</button></div>
-    <p class="note">Raw events from this session, newest first. Nothing here is staged.</p>
+    <p class="note">Events from this session as they arrive, newest first.</p>
     <ol id="log-list"></ol>
   </aside>
 

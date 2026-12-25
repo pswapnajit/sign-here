@@ -6,11 +6,11 @@ import { join } from 'node:path';
 export const root = fileURLToPath(new URL('..', import.meta.url));
 const envFile = join(root, '.env');
 const key = process.env.SIGN_SPEAK_API_KEY ?? (existsSync(envFile) ? readFileSync(envFile, 'utf8').match(/^SIGN_SPEAK_API_KEY=(.+)$/m)?.[1]?.trim() : '');
-if (!key) { console.error('No SIGN_SPEAK_API_KEY in .env yet.'); process.exit(1); }
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export async function speak(path, body, method = body ? 'POST' : 'GET') {
+  if (!key) { console.error('No SIGN_SPEAK_API_KEY in .env yet.'); process.exit(1); }
   for (let attempt = 1; ; attempt++) {
     const res = await fetch(`https://api.sign-speak.com/v1${path}`, {
       method, headers: { authorization: `Bearer ${key}`, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body && JSON.stringify(body),

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { LETTERS, compose, plainText, openQuestions, questionsFrom, customLetter, notHere, tidy, RIGHTS_LINE, madeWith } from '../public/lib/letters.js';
+import { LETTERS, compose, plainText, toSign, openQuestions, questionsFrom, customLetter, notHere, tidy, RIGHTS_LINE, madeWith } from '../public/lib/letters.js';
 
 const interpreter = LETTERS.find((l) => l.id === 'interpreter');
 const typed = { name: 'Maya Ortiz', to: 'Lakeside Community College', identity: 'Deaf' };
@@ -55,10 +55,12 @@ test('long lists are cut at eight and say so', () => {
 
 test('topics that need a person are refused', () => {
   assert.equal(notHere('Describe your symptoms'), 'medical care');
-  assert.equal(notHere('Statement to the police officer'), 'the police or a court');
-  assert.equal(notHere('Loan amount requested'), 'a loan or credit');
+  assert.equal(notHere('Statement to the police officer'), 'the police');
+  assert.equal(notHere('Were you detained?'), 'the police');
+  assert.equal(notHere('Court date'), 'a court');
+  assert.equal(notHere('Amount you want to borrow'), 'a loan or credit');
   assert.equal(notHere('Call 911'), 'an emergency');
-  assert.equal(notHere('What is broken?'), null);
+  for (const t of ['What is broken?', 'Emergency contact', 'Emergency phone number', 'Do you play on the basketball court?', 'Who will judge the science fair?', 'Can your child borrow library books?']) assert.equal(notHere(t), null, t);
   for (const l of LETTERS) for (const q of l.questions) assert.equal(notHere(q.ask), null);
 });
 
@@ -72,4 +74,22 @@ test('the last line only claims what happened', () => {
   assert.match(madeWith([signed, { how: 'typed', seen: true }]) ?? '', /^I checked my answers in ASL/);
   assert.equal(madeWith([signed, { how: 'signed', seen: false }]), null);
   assert.equal(madeWith([]), null);
+});
+
+test('an answer may mention a hospital or a court, but not an emergency, the police or a loan', () => {
+  assert.equal(notHere('I have surgery at the hospital on Monday.', true), null);
+  assert.equal(notHere('It is a court hearing.', true), null);
+  assert.equal(notHere('I need an ambulance now.', true), 'an emergency');
+  assert.equal(notHere('I have a police interview.', true), 'the police');
+  assert.equal(notHere('I want to talk about a loan.', true), 'a loan or credit');
+});
+
+test('the avatar can sign the whole letter, and never has to spell a web address', () => {
+  const seen = Object.fromEntries(Object.entries(answers).map(([k, a]) => [k, { ...a, locked: true, seen: true, how: 'signed' }]));
+  const lines = compose(interpreter, typed, seen, { rights: true });
+  const signed = toSign(lines);
+  assert.equal(signed.length, lines.length);
+  assert.equal(signed[0], 'Hello Lakeside Community College.');
+  assert.ok(signed.includes('When. It is every Tuesday at 2 pm.'));
+  for (const s of signed) { assert.match(s, /[.!?]$/, s); assert.ok(!/https?:|\n/.test(s), s); }
 });
