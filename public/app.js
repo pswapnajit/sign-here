@@ -935,7 +935,7 @@ function heardReply(/** @type {string} */ text) {
   const said = phase === 'choose' ? choice(text) : reply(text);
   const act = said && /** @type {any} */ (REPLY)[phase][said];
   if (act) return act();
-  cue(text.trim() ? `I read “${text.trim()}”. Please choose, or sign ${phase === 'choose' ? 'ONE or TWO' : 'YES or NO'}.` : question());
+  cue(text.trim() ? `I read “${text.trim().replace(/\.$/, '')}”. Please choose, or sign ${phase === 'choose' ? 'ONE or TWO' : 'YES or NO'}.` : question());
   if (app.mode === 'sample' && app.auto) pressInstead();
 }
 

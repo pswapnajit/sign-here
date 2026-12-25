@@ -7,6 +7,13 @@ export const root = fileURLToPath(new URL('..', import.meta.url));
 const envFile = join(root, '.env');
 const key = process.env.SIGN_SPEAK_API_KEY ?? (existsSync(envFile) ? readFileSync(envFile, 'utf8').match(/^SIGN_SPEAK_API_KEY=(.+)$/m)?.[1]?.trim() : '');
 
+/** The avatar that asks, and the sample signer that answers. */
+export const HOST = { avatar: 'v2-subject-2', background: 'solid', background_color: '#12324A' };
+export const SAMPLE = { avatar: 'v2-subject-1', background: 'original' };
+
+/** The avatar model that this key can use. */
+export const signer = async () => process.env.SLG_MODEL ?? (await speak('/models')).data.find((m) => /^slg/.test(m.id) && (m.status ?? 'active') === 'active')?.id;
+
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export async function speak(path, body, method = body ? 'POST' : 'GET') {

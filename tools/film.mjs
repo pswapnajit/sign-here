@@ -120,29 +120,34 @@ const scenes = {
     const page = await open('/');
     const film = await camera(page, 'letter');
     await page.waitForTimeout(1500);
-    if (await page.isVisible('#intro-play')) { await press(page, '#intro-play'); await page.waitForTimeout(12_000); }
+    if (await page.isVisible('#intro-play')) { await press(page, '#intro-play'); await film.mark('intro'); await page.waitForTimeout(12_000); }
+    await film.mark('start');
     await press(page, '#demo-agree');
     await press(page, '#demo-go');
     const end = await page.waitForFunction(() => document.body.dataset.view === 'done' || document.getElementById('stage').dataset.phase === 'paused' && 'paused', null, { timeout: 300_000 }).then((h) => h.jsonValue(), () => 'out of time');
     if (end !== true) { await film.stop(); return console.log('the letter was not finished:', end); }
     await page.waitForTimeout(6000);
     await press(page, '#open-log');
-    await page.waitForTimeout(6000);
+    await film.mark('log');
+    await page.waitForTimeout(7000);
     await press(page, '#close-log');
     const link = await page.evaluate(() => JSON.parse(localStorage.getItem('sign-here:1') ?? '{}').reply?.url ?? document.querySelector('#theirs')?.textContent.match(/https?:\S+\/r\/[\w-]{12}/)?.[0]);
     if (!link) { await film.stop(); return console.log('there is no reply link'); }
     const office = await open(new URL(link).pathname);
     const other = await camera(office, 'office');
     await office.waitForTimeout(2500);
+    await other.mark('form');
     await press(office, '#choices label');
     await office.locator('[name=text]').pressSequentially('Dana Brooks will meet you at room 214 at 1:45 pm.', { delay: 55 });
     await office.locator('[name=by]').pressSequentially('Front desk', { delay: 55 });
     await press(office, '#agree');
     await press(office, '[type=submit]');
+    await other.mark('sent');
     await office.waitForTimeout(3000);
     await other.stop();
     await press(page, '#replies .reply button');
-    await page.waitForTimeout(12_000);
+    await film.mark('answer');
+    await page.waitForTimeout(mock ? 6000 : 20_000);
     await film.stop();
   },
   /** Questions from somebody's own form, and typing instead of signing. */
@@ -150,18 +155,33 @@ const scenes = {
     const page = await open('/');
     const film = await camera(page, 'own');
     await press(page, '.card >> nth=2');
+    await page.waitForTimeout(1200);
+    await page.fill('#own-text', 'ABSENCE FORM\n1. When will your child return to school? ________\n2. Who can pick up your child? ________\nDo not write below this line.');
+    await film.mark('pasted');
+    await page.waitForTimeout(4500);
     await page.fill('[name=name]', 'Maya Ortiz');
-    await page.locator('#own-text').pressSequentially('When will your child return to school?\nWho can pick up your child?', { delay: 30 });
     await page.fill('[name=title]', 'Absence form');
+    await page.fill('[name=to]', 'Lakeside Elementary School');
     await press(page, '#agree');
     await press(page, 'button[value=type]');
     await phase(page, 'fix');
-    await page.locator('#fixer-text').pressSequentially('She will be back on Thursday, January 14.', { delay: 45 });
+    // January 14 is a Thursday. The app has to notice.
+    await film.mark('typing');
+    await page.locator('#fixer-text').pressSequentially('She will be back on Tuesday, January 14.', { delay: 45 });
+    await press(page, '#actions >> text=Check it in ASL');
+    await phase(page, 'confirm');
+    await page.waitForTimeout(3500);
+    await press(page, '#actions >> text=Fix words');
+    await phase(page, 'fix');
+    await page.waitForTimeout(500);
+    const box = page.locator('#fixer-text');
+    await box.evaluate((/** @type {HTMLTextAreaElement} */ b) => { const at = b.value.indexOf('Tuesday'); b.setSelectionRange(at, at + 7); });
+    await page.keyboard.type('Thursday', { delay: 90 });
     await press(page, '#actions >> text=Check it in ASL');
     await phase(page, 'confirm');
     await press(page, '#actions >> text=Yes, that is what I mean');
-    await phase(page, 'fix');
-    await page.waitForTimeout(2500);
+    await phase(page, 'locked');
+    await page.waitForTimeout(1500);
     await film.stop();
   },
 };

@@ -6,10 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { LETTERS } from '../public/lib/letters.js';
-import { job, pool, root, speak } from './speak.mjs';
-
-const HOST = { avatar: 'v2-subject-2', background: 'solid', background_color: '#12324A' }; // the one who asks
-const SAMPLE = { avatar: 'v2-subject-1', background: 'original' }; // the sample signer who answers
+import { HOST, SAMPLE, job, pool, root, signer } from './speak.mjs';
 
 /** What the sample signer says. Recognition has to earn every word of it. */
 export const SAMPLE_ANSWERS = {
@@ -63,12 +60,11 @@ const todo = wanted.filter((w) => !same(w));
 console.log(`${wanted.length} clips, ${todo.length} to render`);
 if (process.argv.includes('--plan') || !todo.length) { todo.forEach((t) => console.log(`  ${t.group}/${t.name}: ${t.text}`)); process.exit(0); }
 
-const models = (await speak('/models')).data;
-const signer = process.env.SLG_MODEL ?? models.find((m) => /^slg/.test(m.id) && (m.status ?? 'active') === 'active')?.id;
-console.log('avatar model:', signer);
+const model = await signer();
+console.log('avatar model:', model);
 
 await pool(todo, 3, async (w) => {
-  const j = await job('/sign/generations', { model: signer, input: { text: w.text }, size: '720p', ...w.look });
+  const j = await job('/sign/generations', { model, input: { text: w.text }, size: '720p', ...w.look });
   const got = join(raw, `${w.group}-${w.name}.mp4`);
   writeFileSync(got, Buffer.from(await (await fetch(j.output.url)).arrayBuffer()));
   const src = `/clips/${w.group}-${w.name}.mp4`;
