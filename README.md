@@ -81,7 +81,7 @@ npm test
 ## How it was tested
 
 - `npm test`: the letter rules, what counts as a yes, when two readings agree, the server's limits and privacy, and the live call client against a simulated server (late results, waiting room, lost lines, avatars that stop halfway). For "when two readings agree" there are also 505 sentence pairs, and for pasted forms 16 whole forms with 110 questions. AI reviewers wrote most of them before they saw the code. The rules were then improved with them, so they guard against steps back and are not a score.
-- `npm run e2e` (needs Playwright): whole letters in Chrome with a pretend camera, and the call client over real WebRTC in Chrome and in Safari's engine.
+- `npm run e2e` (needs Playwright): whole letters in Chrome with a pretend camera, the call client over real WebRTC in Chrome and in Safari's engine, and an automatic check of 16 screens in two sizes for contrast, names for screen readers, the size of things to press, and the order of headings.
 - `npm run roundtrip`: **not run yet.** English to avatar signing to IRIS 5 and back to English, for every sample sentence and all four models. It tests the software path without filming anyone. It is not a test with Deaf signers.
 
 **Not tested yet:** Deaf signers have not used this. It was made by a hearing designer who does not sign, with an AI coding assistant, from published research and Sign-Speak's documentation. If you use ASL, your corrections are the most useful thing this project can get.

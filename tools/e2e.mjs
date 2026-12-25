@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { audit } from './audit.mjs';
 const require = createRequire(import.meta.url);
 const pw = require(process.env.PLAYWRIGHT ?? 'playwright');
 const base = process.env.BASE ?? 'http://localhost:5210';
@@ -55,7 +56,10 @@ async function visit(browser, name, { second = {}, late = 0, hold = {}, fast = f
   }
   if (peer) await page.addInitScript({ path: dev('peer.js') });
   for (const b of [before].flat()) if (b) await page.addInitScript(b);
-  await page.addInitScript(() => addEventListener('DOMContentLoaded', () => new MutationObserver(() => { globalThis.changedAt = performance.now(); }).observe(document.getElementById('stage'), { attributes: true, attributeFilter: ['data-phase'] })));
+  await page.addInitScript(() => addEventListener('DOMContentLoaded', () => {
+    const stage = document.getElementById('stage'); // the page for the office has none
+    if (stage) new MutationObserver(() => { globalThis.changedAt = performance.now(); }).observe(stage, { attributes: true, attributeFilter: ['data-phase'] });
+  }));
   if (fast) await page.addInitScript(() => Object.assign(globalThis, { mockSign: 150, mockSlow: 100 }));
   const p = {
     page, errors, asked,
@@ -628,6 +632,36 @@ const scenarios = {
     await page.waitForTimeout(2500);
     check('a line that drops does not pull anybody away from reading the letter', (await page.evaluate(() => scrollY)) >= 400, `${await page.evaluate(() => scrollY)} px`);
     await end(p);
+  },
+  async 'every screen for everybody'() {
+    for (const width of [1280, 360]) {
+      const p = await visit(chrome, `every screen for everybody, ${width}`, { size: { width, height: 800 }, fast: true });
+      const { page, phase } = p;
+      const wrong = [];
+      let screens = 0;
+      const look = async (screen) => { screens++; wrong.push(...(await audit(page)).map((w) => `${screen}: ${w}`)); };
+      await look('home');
+      await page.click('text=Use my own questions'); await page.fill('#own-text', 'ABSENCE FORM\nReason for absence\nTeacher name'); await page.click('button[value=type]'); await look('own questions, with an error');
+      await page.click('#setup >> text=Back'); await page.waitForTimeout(520);
+      await fillIn(p); await phase('ask'); await look('a question');
+      await p.answer(); await p.live(); await look('their turn');
+      await p.press('Start reading now'); await phase('signing'); await look('signing');
+      await p.press('I am done'); await phase('check'); await look('the sign-back');
+      await phase('confirm'); await look('the yes');
+      await p.press('Fix words'); await phase('fix'); await look('typing');
+      await page.fill('#fixer-text', 'She has a class on Monday, January 12, at 2 pm.'); await p.press('Check it in ASL'); await phase('confirm'); await look('details');
+      await page.click('#hold'); await phase('paused'); await look('paused');
+      await p.press('Continue'); await p.yes();
+      for (let i = 1; i < 4; i++) { await p.sign(); await p.yes(); }
+      await phase('ask'); await p.answer(); await p.press('Skip this one'); await phase('extras', 25_000);
+      await page.check('#want-reply'); await page.waitForFunction(() => JSON.parse(localStorage.getItem('sign-here:1')).reply); await look('extras');
+      await p.press('Go on'); await phase('rest'); await look('the whole letter'); await p.tap('Skip watching'); await phase('name', 20_000); await look('the name');
+      await p.press('Yes, put my name on it'); await p.view('done'); await look('finished');
+      await page.click('#open-log'); await look('the list of events');
+      await page.goto(await page.getAttribute('#their-page', 'href')); await page.waitForSelector('textarea'); await look('the office');
+      p.check(`nothing to complain about on ${screens} screens`, !wrong.length && screens === 16, wrong.join(' | '));
+      await end(p);
+    }
   },
   async 'one letter in one browser'() {
     const p = await visit(chrome, 'one letter in one browser', { before: saved({ reply: { id: 'abcdefgh', key: 'k', url: `${base}/r/abcdefgh` } }), fast: true });

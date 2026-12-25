@@ -105,12 +105,12 @@
       <div class="stage" id="stage" data-look="avatar" data-phase="ask">
         <div class="stage-box">
           <div class="pane avatar" id="pane-avatar">
-            <video id="ask-clip" playsinline muted></video>
-            <video id="live-avatar" playsinline muted autoplay hidden></video>
-            <span class="who">Signing avatar (AI)</span>
+            <video id="ask-clip" playsinline muted aria-labelledby="avatar-who"></video>
+            <video id="live-avatar" playsinline muted autoplay hidden aria-labelledby="avatar-who"></video>
+            <span class="who" id="avatar-who">Signing avatar (AI)</span>
           </div>
           <div class="pane me" id="pane-me">
-            <video id="me" playsinline muted autoplay></video>
+            <video id="me" playsinline muted autoplay aria-labelledby="me-who"></video>
             <video id="mine-clip" playsinline muted hidden aria-label="Your own signing, played again"></video>
             <svg class="frame-guide" viewBox="0 0 400 300" aria-hidden="true"><path d="M200 34c28 0 46 22 46 52s-18 56-46 56-46-26-46-56 18-52 46-52Z"/><path d="M60 300c0-74 48-128 108-136 10 10 20 14 32 14s22-4 32-14c60 8 108 62 108 136"/></svg>
             <span class="who" id="me-who">You</span>
@@ -155,7 +155,7 @@
         <div class="send">
           <div class="replies" id="replies" hidden></div>
           <div class="done-stage" id="done-stage" hidden>
-            <div class="stage-box"><video id="done-avatar" playsinline muted autoplay></video></div>
+            <div class="stage-box"><video id="done-avatar" playsinline muted autoplay aria-label="Signing avatar (AI)"></video></div>
             <p class="caption" id="done-caption" role="status"></p>
             <button class="quiet" id="done-stop" type="button">Stop</button>
           </div>
