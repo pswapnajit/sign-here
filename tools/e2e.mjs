@@ -533,10 +533,12 @@ const scenarios = {
     const { page, check, phase } = p;
     const start = () => page.click('button[value=type]');
     await page.click('text=Use my own questions');
+    await page.fill('#own-text', 'ABSENCE FORM\n1. Reason for absence: ______\n2. Teacher name\nDo not write below this line.');
+    check('says at once what a pasted form becomes', (await page.textContent('#own-note')) === '2 questions. I leave this out: “Absence form”, “Do not write below this line.”', await page.textContent('#own-note'));
     await page.fill('#own-text', Array.from({ length: 11 }, (_, i) => `${i + 1}. Question number ${i + 1}?`).join('\n'));
     await page.fill('[name=name]', 'Maya Ortiz'); await page.check('#agree');
     const form = await page.inputValue('#own-text');
-    await page.fill('#own-text', 'Fill in this form with care. '.repeat(9));
+    await page.fill('#own-text', 'We want to know more about your child. '.repeat(7));
     await start();
     check('a paragraph is not a question', (await page.textContent('#setup-error')).includes('too long for one question'), await page.textContent('#setup-error'));
     await page.fill('#own-text', form); await page.waitForTimeout(520);
@@ -577,6 +579,8 @@ const scenarios = {
     await page.waitForTimeout(400);
     check('an arm that reaches for "Start" is movement, and that press does not stop the reading', (await p.now()) === 'signing', await p.now());
     await p.move(false); await phase('reading', 5000);
+    check('there is nothing to pause while it is read', await page.locator('#hold').isHidden());
+    await phase('confirm', 15_000); await p.press('Yes, that is what I mean'); await phase('locked'); await phase('ask');
     await end(p);
   },
   async 'small screen'() {
@@ -592,6 +596,14 @@ const scenarios = {
     await page.waitForTimeout(700);
     check('the avatar is on the screen when it signs', (await top()) >= 0, `${await top()} px`);
     check('nothing is wider than the screen', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await p.set({ mockSign: 100 }); await phase('confirm'); await p.press('Yes, that is what I mean'); await phase('locked');
+    for (let i = 0; i < 3; i++) { await phase('ask'); await p.sign(); await p.yes(); }
+    await phase('ask'); await p.answer(); await p.press('Skip this one');
+    await phase('extras', 25_000); await p.press('Go on'); await phase('rest'); await p.tap('Skip watching'); await phase('name', 20_000);
+    await page.waitForTimeout(700);
+    await page.evaluate(() => { scrollTo({ top: 500, behavior: 'instant' }); mockCall.lose(); });
+    await page.waitForTimeout(2500);
+    check('a line that drops does not pull anybody away from reading the letter', (await page.evaluate(() => scrollY)) >= 400, `${await page.evaluate(() => scrollY)} px`);
     await end(p);
   },
   async 'one letter in one browser'() {
@@ -614,6 +626,19 @@ const scenarios = {
     await page.evaluate(() => { const s = JSON.parse(localStorage.getItem('sign-here:1')); localStorage.setItem('sign-here:1', JSON.stringify({ ...s, letterId: 'repair', answers: { broken: { text: 'The sink.', locked: true } }, typed: { ...s.typed, home: 'Unit 4B' }, signed: false })); });
     await page.click('text=Open my finished letter');
     check('questions and answers always belong together', await p.view('setup') && (await page.textContent('#setup-title')) === 'Ask my landlord for a repair', await page.textContent('#setup-title'));
+    // This page was open before there was a letter.
+    const tab = await page.context().newPage();
+    await tab.goto(`${base}/?dev=mock`);
+    await tab.evaluate(() => localStorage.clear());
+    await page.click('.back');
+    check('a letter that is gone is not offered', await p.view('home') && await page.locator('#resume').isHidden());
+    await other(); await tab.evaluate(saved());
+    await page.click('button[value=type]');
+    check('a letter from another tab is not erased without a word', (await page.textContent('#setup-error')).includes('erases the other'), await page.textContent('#setup-error'));
+    await page.click('.back');
+    check('and Back offers it', await page.waitForSelector('text=Open my finished letter', { timeout: 3000 }).then(() => true, () => false));
+    await tab.evaluate(() => localStorage.clear());
+    check('which stays true while the page is open', await page.waitForFunction(() => document.getElementById('resume').hidden, null, { timeout: 3000 }).then(() => true, () => false));
     await end(p);
   },
   async 'keeping old answers'() {
@@ -634,13 +659,73 @@ const scenarios = {
     check('and both can be kept', await phase('name', 15_000) && (await p.locked()) === 4 && (await page.textContent('#paper')).includes(SAMPLE.when) && (await page.textContent('#paper')).includes(SAMPLE.purpose));
     await end(p);
   },
+  async 'keeping an answer that was read twice'() {
+    let free;
+    const p = await visit(chrome, 'keeping an answer that was read twice', { second: { purpose: 'I have a chemistry test at the college' }, hold: { purpose: new Promise((r) => { free = r; }) }, fast: true });
+    const { page, check, phase } = p;
+    const kept = () => page.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('sign-here:1')).answers).join());
+    await fillIn(p); await phase('ask'); await p.sign(); await p.yes(); await phase('ask');
+    const change = (i) => page.click(`#paper .blank >> nth=${i} >> text=Change`);
+    await change(0); await phase('ask'); free();
+    await page.waitForTimeout(2500);
+    await p.press('Keep what I had');
+    check('the second reading came in while it was taken back, so it asks which one is right', await phase('choose') && (await p.locked()) === 0 && (await kept()) === '', `${await p.now()} ${await kept()}`);
+    await page.waitForTimeout(600);
+    await page.click('#second .option >> nth=1 >> text=This one'); await phase('check');
+    check('and the one they pick is not on the letter before a new yes', (await p.locked()) === 0 && (await kept()) === '', await kept());
+    await p.yes();
+    check('which puts it there', (await p.locked()) === 1 && (await page.textContent('#paper')).includes('chemistry test'));
+    // "Keep what I had" was on the screen before as well, but in another place.
+    await phase('ask'); await change(0); await phase('ask'); await p.answer(); await p.live(); await page.waitForTimeout(600);
+    const [x, y] = await p.place('See the question again');
+    await page.mouse.dblclick(x, y, { delay: 40 });
+    const under = await page.evaluate(([a, b]) => document.elementFromPoint(a, b)?.closest('button')?.textContent, [x, y]);
+    await page.waitForTimeout(300);
+    check('a double press does not bring an old answer back', under === 'Keep what I had' && (await p.now()) !== 'locked' && (await p.locked()) === 0, `${under}, ${await p.now()}`);
+    await end(p);
+  },
+  async 'details that need a second look'() {
+    const p = await visit(chrome, 'details that need a second look', { fast: true });
+    const { page, check, phase } = p;
+    const day = new Date(Date.now() + 20 * 864e5);
+    const as = (o, d = day) => d.toLocaleDateString('en-US', o);
+    const date = as({ month: 'long', day: 'numeric' });
+    await fillIn(p, 'type'); await phase('fix', 15_000);
+    await page.fill('#fixer-text', 'My daughter needs it for her class'); await p.press('Check it in ASL'); await phase('confirm');
+    check('ASL has no "he" and "she", so the word that English picked is shown', /her.*does not show “he” or “she”/.test(await page.textContent('#chips')), await page.textContent('#chips'));
+    await p.press('Yes, that is what I mean'); await phase('fix');
+    await page.fill('#fixer-text', `It is on ${as({ weekday: 'long' }, new Date(day.getTime() + 2 * 864e5))}, ${date}, at 2 pm`); await p.press('Check it in ASL'); await phase('confirm');
+    check('a day that does not fit the date is pointed out', (await page.textContent('#chips')).includes(`${date} is a ${as({ weekday: 'long' })}. Is the day right?`), await page.textContent('#chips'));
+    check('and it stays their decision', (await page.locator('#actions >> text=Yes, that is what I mean').count()) === 1);
+    await p.press('Fix words'); await phase('fix');
+    await page.fill('#fixer-text', `It is on ${as({ weekday: 'long' })}, ${date}, at 2 pm`); await p.press('Check it in ASL'); await phase('confirm');
+    check('a day that fits is not', !(await page.textContent('#chips')).includes('Is the day right?'), await page.textContent('#chips'));
+    await end(p);
+  },
+  async 'changing an answer while paused'() {
+    const p = await visit(chrome, 'changing an answer while paused', { peer: true, fast: true, clips: true });
+    const { page, check, phase } = p;
+    await page.evaluate(() => { S.said = ['I have a biology class at the college.']; });
+    await fillIn(p); await p.answer(); await p.live(); await p.press('Start reading now'); await phase('signing'); await page.waitForTimeout(400); await p.press('I am done');
+    await p.yes(); await phase('ask'); await p.answer(); await p.live();
+    const pictures = () => page.evaluate(async () => { let n = 0; (await S.pc.getStats()).forEach((s) => { if (s.type === 'inbound-rtp' && s.kind === 'video') n = s.framesReceived ?? 0; }); return n; });
+    await page.waitForTimeout(800);
+    check('pictures reach the reading service', (await pictures()) > 0, `${await pictures()}`);
+    await page.click('#hold'); await phase('paused');
+    await page.click('#paper .blank >> nth=0 >> text=Change'); await phase('ask'); await p.answer(); await p.live();
+    await page.waitForTimeout(500); const a = await pictures(); await page.waitForTimeout(1500); const b = await pictures();
+    check('and again after a pause that ended with "Change"', b > a, `${a} then ${b}`);
+    await end(p);
+  },
   async 'a corrected name'() {
     const reply = await (await fetch(`${base}/api/letters`, { method: 'POST', headers: { origin: base, ...WHO }, body: JSON.stringify({ form: 'SH-1', subject: 'Request', from: 'Maya Ortiz' }) })).json();
     const p = await visit(chrome, 'a corrected name', { before: saved({ reply }), fast: true });
     const { page, check, phase } = p;
     await page.click('text=Open my finished letter'); await p.view('done');
     await page.click('#theirs .blank >> nth=0 >> text=Change'); await p.view('setup');
-    await page.fill('[name=name]', 'Maya Ortiz-Lee'); await page.check('#agree'); await page.click('button[value=type]');
+    await page.fill('[name=name]', 'Maya Ortiz-Lee'); await page.uncheck('#agree'); await page.click('button[value=type]');
+    check('needs the box first', (await page.textContent('#setup-error')).includes('user agreement'));
+    await page.waitForTimeout(520); await page.check('#agree'); await page.click('button[value=type]');
     check('goes on without a warning, because it is the same letter', await phase('fix', 15_000));
     let from = '';
     for (let i = 0; i < 20 && from !== 'Maya Ortiz-Lee'; i++) { await page.waitForTimeout(150); ({ from } = await (await fetch(`${base}/api/letters/${reply.id}`)).json()); }

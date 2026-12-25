@@ -62,8 +62,23 @@ test('a pasted line is asked in full, and its label ends with a whole word', () 
 });
 
 test('a whole paragraph is not a question', () => {
-  const paragraph = 'Fill in this form with care. '.repeat(9).trim();
+  const paragraph = 'We want to know more about your child. '.repeat(7).trim();
   assert.deepEqual(questionsFrom(`${paragraph}\nTeacher name`).long, [paragraph]);
+});
+
+test('a printed form loses its numbers, boxes and blanks', () => {
+  const asks = (/** @type {string} */ text) => questionsFrom(text).questions.map((q) => q.ask);
+  assert.deepEqual(asks("STUDENT'S NAME: ________ Grade: ____"), ["Please tell me: student's name.", 'Please tell me: grade.']);
+  assert.deepEqual(asks('(4) Did your child see a doctor? Yes / No'), ['Did your child see a doctor?']);
+  assert.deepEqual(asks('Will your child ride the bus?  \u2610 Yes  \u2610 No'), ['Will your child ride the bus?']);
+  assert.deepEqual(asks('Reason: \u2610 Sick \u2610 Trip \u2610 Other'), ['Please tell me: reason: Sick, Trip, Other.']);
+  assert.deepEqual(asks('a) Reason for absence\nb. Teacher name\n\u2013 Room\nQ4: Who can we call'), ['Please tell me: reason for absence.', 'Please tell me: teacher name.', 'Please tell me: room.', 'Who can we call?']);
+});
+
+test('what a form tells people to do is not asked, and not left out in silence', () => {
+  const { questions, orders } = questionsFrom('ABSENCE FORM\nTeacher name\nDo not write below this line.\nWhen you are done, return this form.\nParent signature ________ Date ________\nReturn date\nWhen will your child return?\nWhen your child is sick, who can we call');
+  assert.deepEqual(questions.map((q) => q.label), ['Teacher name', 'Date', 'Return date', 'When will your child return?', 'When your child is sick, who can we call?']);
+  assert.deepEqual(orders, ['Absence form', 'Do not write below this line.', 'When you are done, return this form.', 'Parent signature']);
 });
 
 test('answers to a form can say which form it is, and who gets them', () => {

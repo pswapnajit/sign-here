@@ -32,6 +32,8 @@ const UI = {
   unread: 'I could not read that. That is my mistake, not yours. Please sign it again, or type it.',
   two: 'I read your answer in two ways. Watch one, then two. Then sign which one you meant. If both are wrong, sign neither.',
   when: 'I do not see a day or a time. Is that right?',
+  person: 'In English I had to choose between he and she. ASL does not show that. Please check that word. Then sign yes or no.',
+  day: 'The day and the date do not fit together. Please look at them again. Then sign yes or no.',
   confirm: 'Is this what you mean? Sign yes or no, or press a button.',
   done: 'Your letter is ready. You can copy it, email it or print it. You can also watch the whole letter in ASL.',
   extras: 'Your answers are on the letter. Do you want to add anything else? You can add a link, so they can answer you. You can mention your rights. You can say that you wrote this in ASL. Check the boxes you want, and then press Go on.',

@@ -1,5 +1,5 @@
 import { LETTERS, compose, plainText, toSign, openQuestions, questionsFrom, customLetter, subjectOf, notHere, tidy, madeWith } from './lib/letters.js';
-import { facts, missing, reply, choice, compare } from './lib/check.js';
+import { facts, missing, oddDay, reply, choice, compare } from './lib/check.js';
 import { SignCall } from './lib/signcall.js';
 import { openCamera, blankStream, SampleSigner, Tape, filmAvatar } from './lib/camera.js';
 
@@ -110,31 +110,38 @@ $('demo-go').onclick = () => {
 };
 
 const stored = () => { try { return JSON.parse(localStorage.getItem(SAVED) ?? 'null'); } catch { return null; } };
-const saved = stored();
-const letterOf = (/** @type {any} */ s) => (s.letterId === 'custom' ? customLetter(s.questions ?? [], s.dropped) : LETTERS.find((x) => x.id === s.letterId));
-if (saved?.typed?.name && saved.letterId) {
-  const l = letterOf(saved);
-  if (l) {
-    const left = openQuestions(l, saved.answers).length;
-    $('resume').hidden = false;
-    $('resume').textContent = left ? `Continue my letter (${left} left)` : saved.signed ? 'Open my finished letter' : 'Continue my letter (only your name is left)';
-    $('resume').onclick = () => {
-      const now = stored(); // another tab may have changed it, erased it, or started another letter
-      const letter = now && letterOf(now);
-      if (!letter) return location.reload();
-      const { typed, answers, reply, rights, how, extras, signed, watched } = now;
-      Object.assign(app, blank(), { letter, typed, answers, reply, rights, how, extras, signed, watched, mine: true });
-      signed && !openQuestions(letter, answers).length ? done() : setup(letter);
-    };
-    if (saved.reply) {
-      repliesTo(saved.reply).then((replies) => {
-        if (!replies.length) return;
-        $('resume').textContent = 'They answered. See it in ASL';
-        $('resume').className = 'big flagged';
-      }, () => {});
-    }
+const letterOf = (/** @type {any} */ s) => (s?.typed?.name ? s.letterId === 'custom' ? customLetter(s.questions ?? [], s.dropped) : LETTERS.find((x) => x.id === s.letterId) : null);
+/** The letter that this browser keeps. Another tab may change it, erase it or start another one, so nothing here is remembered. */
+function offerResume() {
+  const saved = stored();
+  const letter = letterOf(saved);
+  const button = $('resume');
+  button.hidden = !letter;
+  if (!letter) return;
+  const left = openQuestions(letter, saved.answers).length;
+  button.className = 'linkish';
+  button.textContent = left ? `Continue my letter (${left} left)` : saved.signed ? 'Open my finished letter' : 'Continue my letter (only your name is left)';
+  if (saved.reply) {
+    repliesTo(saved.reply).then((replies) => {
+      if (!replies.length || stored()?.reply?.id !== saved.reply.id) return;
+      button.textContent = 'They answered. See it in ASL';
+      button.className = 'big flagged';
+    }, () => {});
   }
 }
+$('resume').onclick = () => {
+  const now = stored();
+  const letter = letterOf(now);
+  if (!letter) return offerResume();
+  const { typed, answers, reply, rights, how, extras, signed, watched } = now;
+  Object.assign(app, blank(), { letter, typed, answers, reply, rights, how, extras, signed, watched, mine: true });
+  signed && !openQuestions(letter, answers).length ? done() : setup(letter);
+};
+offerResume();
+addEventListener('storage', () => {
+  app.mine = false; // another tab wrote it, so what is kept is not the letter on this page
+  offerResume();
+});
 
 /** What the office wrote back. Only this browser has the key. */
 async function repliesTo(/** @type {{ id: string, key: string }} */ { id, key }) {
@@ -185,8 +192,16 @@ document.addEventListener('click', (e) => {
   if (!go) return;
   app.mode = '';
   settle(); // whoever goes back does not want a camera that is only now getting ready
+  offerResume();
   show(/** @type {HTMLElement} */ (go).dataset.go ?? 'home');
 });
+
+/** What a pasted form becomes, before anything starts. */
+$('own-text').oninput = () => {
+  const { questions, orders } = questionsFrom($('own-text').value);
+  const n = questions.length;
+  $('own-note').textContent = n ? `${n} question${n > 1 ? 's' : ''}.${orders.length ? ` I leave this out: ${orders.map((l) => `“${l.slice(0, 60)}”`).join(', ')}` : ''}` : '';
+};
 
 $('setup-form').addEventListener('submit', (/** @type {SubmitEvent} */ e) => {
   e.preventDefault();
@@ -216,7 +231,6 @@ $('setup-form').addEventListener('submit', (/** @type {SubmitEvent} */ e) => {
     letter = customLetter(questions, dropped);
   }
   const form = new FormData($('setup-form'));
-  const { name } = app.typed;
   for (const f of letter.typed) {
     app.typed[f.id] = String(form.get(f.id) ?? '').trim();
     if (f.required && !app.typed[f.id]) return stop(`Please fill in: ${f.label}`, $('setup-form').elements[f.id]);
@@ -229,7 +243,12 @@ $('setup-form').addEventListener('submit', (/** @type {SubmitEvent} */ e) => {
   }
   app.letter = letter;
   app.teach = $('teach').checked;
-  if (app.reply && name !== app.typed.name) fetch(`/api/letters/${app.reply.id}`, { method: 'POST', body: JSON.stringify({ key: app.reply.key, from: app.typed.name }) }).catch(() => {});
+  // The office sees the name that the link was made with.
+  const { reply, typed: { name: from } } = app;
+  if (reply && reply.from !== from) {
+    fetch(`/api/letters/${reply.id}`, { method: 'POST', body: JSON.stringify({ key: reply.key, from }) })
+      .then((res) => { if (res.ok) { reply.from = from; save(); } }).catch(() => {});
+  }
   begin(mode);
 });
 
@@ -260,6 +279,7 @@ function connect() {
   if (app.connecting) return app.connecting;
   if (app.refused || !app.stream) return Promise.resolve(false);
   let lived = false;
+  const [track] = app.stream.getVideoTracks();
   const call = (app.call = new Call(ticket));
   const on = (/** @type {string} */ name, /** @type {(detail: any) => void} */ act) => call.addEventListener(name, (/** @type {any} */ e) => { if (call === app.call) act(e.detail); });
   Object.assign(app, { signing: false, dialed: performance.now(), place: 0 });
@@ -276,6 +296,9 @@ function connect() {
       lived = true;
       app.trouble = '';
       line(state, 'Live');
+      // The camera may have been off and on again since this call was placed.
+      const camera = app.stream?.getVideoTracks()[0];
+      if (camera && camera !== track) call.look(camera).catch(() => {});
       // The call may come late. What is on screen can now offer more.
       if (app.phase === 'listen' && app.mode === 'camera') invite();
       if (app.phase === 'confirm') confirm();
@@ -296,7 +319,7 @@ function connect() {
     if (ANSWERS.includes(app.phase) && !call.reading) cue(question());
   });
   on('log', ({ way, event }) => log(way, event));
-  app.connecting = call.open(app.stream.getVideoTracks()[0])
+  app.connecting = call.open(track)
     .then(() => true, (/** @type {any} */ err) => {
       app.trouble = /^[A-Z].*\.$/.test(err.message) ? err.message : '';
       line('closed', 'Not connected');
@@ -443,12 +466,13 @@ const kbd = (/** @type {string} */ key) => el('kbd', {}, key);
 
 function cue(/** @type {string} */ text) { $('cue').textContent = text; }
 
-/** When this step began, and which buttons were on screen before it. */
+/** When the buttons last changed, and where the ones before them were. */
 let began = -NEW_MS;
-/** @type {string[]} */
+/** @type {{ label: string, box: DOMRect }[]} */
 let gone = [];
 /** A finger may already be on its way when the buttons change. A key (detail 0) does not aim at a place. */
-const tooSoon = (/** @type {MouseEvent} */ e, label = '') => e.detail > 0 && performance.now() - began < NEW_MS && !gone.includes(label);
+const tooSoon = (/** @type {MouseEvent} */ e, label = '') => e.detail > 0 && performance.now() - began < NEW_MS
+  && !gone.some(({ label: l, box }) => l === label && e.clientX >= box.left && e.clientX <= box.right && e.clientY >= box.top && e.clientY <= box.bottom);
 const glide = () => /** @type {ScrollBehavior} */ (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
 
 /** On a small or zoomed screen the avatar may have been scrolled away, and now it is what they need to see. */
@@ -468,9 +492,11 @@ function setPhase(phase, s) {
   app.phase = phase;
   restless();
   const stage = $('stage');
-  if (stage.dataset.phase !== phase) {
+  const next = stage.dataset.phase !== phase;
+  const before = [...$('actions').children];
+  if (next || before.map((b) => b.textContent).join() !== (s.actions ?? []).map((a) => a.label).join()) {
     began = performance.now();
-    gone = [...$('actions').children].map((b) => b.textContent);
+    gone = before.map((b) => ({ label: b.textContent, box: b.getBoundingClientRect() }));
   }
   stage.dataset.phase = phase;
   stage.dataset.look = s.look ?? stage.dataset.look;
@@ -479,7 +505,7 @@ function setPhase(phase, s) {
   $('caption').textContent = s.caption ?? '';
   $('caption').classList.toggle('english', Boolean(s.english));
   $('live-words').textContent = '';
-  $('hold').hidden = ['paused', 'fix', 'change', 'refused'].includes(phase);
+  $('hold').hidden = ['reading', 'paused', 'fix', 'change', 'refused'].includes(phase); // reading takes a moment, and stopping it would lose the answer
   $('fixer').hidden = phase !== 'fix';
   $('second').hidden = phase !== 'choose';
   $('extras').hidden = phase !== 'extras';
@@ -498,7 +524,7 @@ function setPhase(phase, s) {
     },
   })));
   if (held && (!held.isConnected || held.closest('[hidden]'))) ([...$('actions').children].find((b) => b.textContent === label) ?? $('cue')).focus({ preventScroll: true });
-  if (['ask', 'check', 'choose', 'rest', 'name'].includes(phase)) avatarInView();
+  if (next && ['ask', 'check', 'choose', 'rest', 'name'].includes(phase)) avatarInView(); // the same step drawn again must not pull anybody away from the letter
 }
 
 /** Plays a prepared clip, or asks the live avatar, or waits long enough to read. */
@@ -599,7 +625,10 @@ function keepOld() {
   const on = () => {
     app.answers[id] = had.a;
     app.blobs[id] = had.clip;
-    had.a.second ? check() : lock();
+    if (!had.a.second) return lock();
+    had.a.locked = false; // a second reading has come in, so the old yes does not count
+    save();
+    check();
   };
   return [{ label: 'Keep what I had', icon: 'yes', on }];
 }
@@ -847,10 +876,15 @@ $('swap').onclick = () => { $('stage').dataset.look = $('stage').dataset.look ==
 function details(/** @type {string} */ text, /** @type {any} */ q) {
   const found = facts(text, /\b(?:who|whose|name)\b/i.test(q.ask));
   const lack = missing(text, q.needs);
+  const odd = oddDay(text);
+  const person = text.match(/\b(?:he|she|him|her|his|hers)\b/i)?.[0];
+  const chips = [...found.map((f) => f.text.replace(/\.$/, '')), ...(person ? [person] : [])];
   $('chips').replaceChildren();
-  if (found.length) $('chips').append('Look closely at:', ...found.map((f) => el('span', { className: 'chip' }, f.text.replace(/\.$/, ''))));
+  if (chips.length) $('chips').append('Look closely at:', ...chips.map((c) => el('span', { className: 'chip' }, c)));
+  if (odd) $('chips').append(el('b', {}, `${odd} Is the day right?`));
   if (lack) $('chips').append(el('span', {}, `I do not see ${lack}. You can fix the words or sign it again.`));
-  return lack;
+  if (person) $('chips').append(el('span', {}, `ASL does not show “he” or “she”. English has to pick one.`));
+  return odd ? 'day' : lack ? 'when' : person ? 'person' : '';
 }
 
 /** What each of these steps asks. */
@@ -883,11 +917,11 @@ function confirm() {
     ],
     keys: youCanSign('YES', 'NO'),
   });
-  const lack = details(a.text, q);
+  const why = details(a.text, q);
   showMine(q, a);
   if (app.mode === 'sample') return letSampleReply(a.seen ? 1200 : 2600);
   if (app.signing && isLive()) return hearReply(45);
-  explain(!a.seen && !isLive() ? 'offline' : lack ? 'when' : 'confirm');
+  explain(!a.seen && !isLive() ? 'offline' : why || 'confirm');
 }
 
 function hearReply(/** @type {number} */ preroll) {
@@ -1123,7 +1157,7 @@ async function watch(/** @type {number} */ i) {
 /** The one they meant is signed back once more, and it still needs a yes. So a misread ONE or TWO does no harm. */
 function pick(/** @type {number} */ i) {
   const q = current();
-  app.answers[q.id] = { ...app.answers[q.id], text: app.two[i], second: '', seen: false };
+  app.answers[q.id] = { ...app.answers[q.id], text: app.two[i], second: '', seen: false, locked: false };
   check();
 }
 
@@ -1409,14 +1443,15 @@ $('want-reply').onchange = () => {
   const job = (app.linking = addLink().finally(() => { if (app.linking === job) app.linking = null; }));
 };
 async function addLink() {
+  const from = app.typed.name;
   $('reply-error').textContent = '';
   app.reply = null;
   if ($('want-reply').checked) {
     try {
-      const res = await fetch('/api/letters', { method: 'POST', signal: AbortSignal.timeout(8000), body: JSON.stringify({ form: app.letter.form, subject: subjectOf(app.letter, app.typed), from: app.typed.name }) });
+      const res = await fetch('/api/letters', { method: 'POST', signal: AbortSignal.timeout(8000), body: JSON.stringify({ form: app.letter.form, subject: subjectOf(app.letter, app.typed), from }) });
       if (!res.ok) throw new Error();
       const made = await res.json();
-      if ($('want-reply').checked) app.reply = made;
+      if ($('want-reply').checked) app.reply = { ...made, from };
     } catch {
       $('want-reply').checked = false;
       $('reply-error').textContent = 'I could not make a reply link right now. The letter works without it.';

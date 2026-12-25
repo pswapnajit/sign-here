@@ -297,7 +297,7 @@ export class SignCall extends EventTarget {
       if (this.state !== 'live') return resolve(false);
       /** @type {Render} */
       const r = {
-        event: '', want: letters(text), sentences: text.split(/[.!?]+(?:\s+|$)/).filter((s) => s.trim()).length, got: '', done: 0, items: new Map(), timer: 0, tell,
+        event: '', want: letters(text), sentences: text.split(/(?<=[.!?])(?<!\b(?:[ap]\.m|Dr|Mrs?|Ms|Prof|\p{Lu})\.)\s+/u).filter((s) => s.trim()).length, got: '', done: 0, items: new Map(), timer: 0, tell,
         over: (ok) => { clearTimeout(r.timer); if (this.#render === r) this.#render = null; resolve(ok); },
       };
       this.#render = r;
