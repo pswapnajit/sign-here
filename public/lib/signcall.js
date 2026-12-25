@@ -11,7 +11,8 @@ const NEXT_MS = 12_000;
 const letters = (/** @type {string} */ s) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
 
 /** @typedef {{ event: string, want: string, sentences: number, got: number, done: number, items: Map<string, string>, timer: number, tell: (sentence: string) => void, over: (ok: boolean) => void }} Render */
-/** @typedef {{ tag: string, event: string, stopped: boolean, item: string, timer: number }} Read */
+/** @typedef {{ tag: string, event: string, end?: string, stopped: boolean, skipped?: boolean, item: string, timer: number }} Read */
+const NOTHING = { text: '', model: '', confidence: null, segments: [], item: '' };
 
 /**
  * Events: status, avatar, activity, interim, final, problem, usage, log
@@ -163,7 +164,7 @@ export class SignCall extends EventTarget {
         }
         break;
       case 'slr.transcript.done':
-        if (this.#late(event.item_id)) break;
+        if (this.#late(event)) break;
         this.#finish({ text, model: event.model, confidence: event.confidence ?? null, segments: event.segments ?? [], item: event.item_id });
         break;
       case 'slg.render.started': {
@@ -191,7 +192,7 @@ export class SignCall extends EventTarget {
       case 'error':
         if (event.fatal) this.close(event.error?.code ?? 'error');
         else if (event.error?.param === 'preroll_frames' && this.#read) this.#read.event = this.#send({ type: 'slr.start' }); // too far back: read from now
-        else this.#emit('problem', event.error ?? {});
+        else this.#trouble(event);
         break;
       case 'session.ended': this.close(`ended: ${event.reason ?? 'unknown'}`); break;
     }
@@ -227,18 +228,39 @@ export class SignCall extends EventTarget {
     if (!this.#read || this.#read.stopped) return false;
     this.#read.stopped = true;
     this.#read.timer = window.setTimeout(() => {
-      this.#overdue += 1;
-      this.#finish({ text: '', model: '', confidence: null, segments: [], item: '' });
+      if (!this.#read?.skipped) this.#overdue += 1;
+      this.#finish(NOTHING);
     }, FINAL_MS);
-    return Boolean(this.#send({ type: 'slr.stop' }));
+    this.#read.end = this.#send({ type: 'slr.stop' });
+    return Boolean(this.#read.end);
   }
 
-  /** Results come in order. One that we gave up on must not pass for the next answer. */
-  #late(/** @type {string} */ item) {
-    if (this.#read?.item && this.#read.item === item) return false;
-    if (!this.#overdue) return !this.#read;
+  /**
+   * Results come in order. One that we gave up on must not pass for the next
+   * answer: a slow YES would become the reply to another question. If the one
+   * we gave up on never comes at all, this costs one result, not every later one.
+   */
+  #late(/** @type {any} */ { item_id: item, client_event_id: by }) {
+    const r = this.#read;
+    if (r?.item && r.item === item) return false;
+    if (r && by) {
+      const mine = by === r.event || by === r.end;
+      if (!mine && this.#overdue) this.#overdue -= 1;
+      return !mine;
+    }
+    if (!this.#overdue) return !r;
     this.#overdue -= 1;
+    if (r?.stopped) r.skipped = true;
     return true;
+  }
+
+  /** An error that leaves the call open. If it is about a reading, that reading is over now, not in twelve seconds. */
+  #trouble(/** @type {any} */ { error, client_event_id: by }) {
+    const r = this.#read;
+    const mine = r && (by ? by === r.event || by === r.end : r.stopped);
+    if (mine && r.stopped) return this.#finish(NOTHING);
+    if (mine) this.#read = null;
+    this.#emit('problem', error ?? {});
   }
 
   #finish(/** @type {Record<string, unknown>} */ result) {

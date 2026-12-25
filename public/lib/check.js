@@ -76,6 +76,20 @@ export function reply(/** @type {string} */ text) {
   return null;
 }
 
+/**
+ * Reads a short signed reply when there are two readings to choose from. The
+ * chosen one is signed back once more and still needs a yes.
+ * @returns {'one' | 'two' | 'neither' | null}
+ */
+export function choice(/** @type {string} */ text) {
+  const t = text.toLowerCase().replace(/’/g, "'").replace(/[^a-z0-9' ]+/g, ' ').replace(/\s+/g, ' ').trim()
+    .replace(/^(?:i (?:mean|meant|want|choose|pick)|it is|it's|that is|that's) /, '').replace(/^(?:the )?(?:number )?/, '').replace(/ (?:one|is right|please)$/, '');
+  if (/^(?:one|1|1st|first)$/.test(t)) return 'one';
+  if (/^(?:two|2|2nd|second)$/.test(t)) return 'two';
+  if (/^(?:no|none|neither|both wrong|both are wrong|none of them|no no)$/.test(t)) return 'neither';
+  return null;
+}
+
 const SMALL = new Set("a an the and or but to of in on at for with is am are was were be been being it its it's this that there i me my we our you your he she they them their do does did have has had will would can could so as by from about just please".split(' '));
 
 const number = (/** @type {string} */ w) => (w in NUMBER_WORDS ? String(NUMBER_WORDS[/** @type {keyof typeof NUMBER_WORDS} */ (w)]) : w);

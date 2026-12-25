@@ -36,7 +36,7 @@ export const SESSION = {
 } as const;
 
 const CLIP_BYTES = 15_000_000;
-const CLIP_SECONDS = 90;
+const CLIP_SECONDS = 60;
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
@@ -81,6 +81,11 @@ async function visitor(req: Request, env: Env) {
 
 const spend = async (env: Env, req: Request, what: string, mine: number, all: number) =>
   desk<boolean>(env, 'spend', { what, who: await visitor(req, env), mine, all });
+
+/** Sign-Speak is down, full or out of credit. The visitor does not pay for that. A bad offer or clip still counts. */
+async function refund(env: Env, req: Request, what: string, res: Response) {
+  if (res.status === 429 || res.status === 402 || res.status >= 500) await desk(env, 'refund', { what, who: await visitor(req, env) });
+}
 
 /** Asking "is it done yet" is free, so a loop is only slowed down, here in memory. */
 const asked = new Map<string, { n: number; minute: number }>();
@@ -152,16 +157,17 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
 
   // A live call, step 1: a ticket. The one-use secret behind it stays on the server.
   if (post && path === '/call') {
+    if (tooFast(req)) return SLOW();
     if (!(await spend(env, req, 'call', Number(env.CALLS_PER_VISITOR), Number(env.CALLS_PER_DAY)))) return LIMIT();
     const res = await speak(key, '/realtime/client_secrets', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'sign-speak-beta': 'sign-activity-detection' },
       body: JSON.stringify({ session: SESSION, expires_after_seconds: 60 }),
     });
-    if (!res.ok) return refused(res);
+    if (!res.ok) { await refund(env, req, 'call', res); return refused(res); }
     const grant = (await res.json()) as { client_secret: { value: string }; ice_servers?: unknown };
     const ticket = id(15);
-    await desk(env, 'hold', { id: ticket, secret: grant.client_secret.value });
+    await desk(env, 'hold', { id: ticket, secret: grant.client_secret.value, who: await visitor(req, env) });
     return json({ call: ticket, ice_servers: grant.ice_servers ?? [] });
   }
 
@@ -171,11 +177,12 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
   if (call && post) {
     if (Number(req.headers.get('content-length') ?? 0) > 60_000) return problem(413, 'offer_size', 'This is not a call offer.');
     const secret = await desk<string | null>(env, 'take', { id: call });
-    if (!secret) return problem(410, 'used', 'This call ticket was already used.');
+    if (!secret) return problem(410, 'used', 'This call ticket is no longer valid.');
     const res = await speak(secret, '/realtime/calls', { method: 'POST', headers: { 'content-type': 'application/sdp' }, body: await req.text() });
     const address = res.status === 201 ? callAddress(res.headers.get('location')) : null;
     if (!address) {
       await desk(env, 'ended', { id: call });
+      await refund(env, req, 'call', res);
       return refused(res);
     }
     if (!(await desk<boolean>(env, 'placed', { id: call, url: address }))) {
@@ -187,8 +194,9 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
   if (call && (method === 'PATCH' || method === 'DELETE')) {
     const address = await desk<string | null>(env, method === 'PATCH' ? 'where' : 'ended', { id: call });
     if (address) {
-      await speak(key, address, method === 'DELETE' ? { method }
-        : { method, headers: { 'content-type': 'application/trickle-ice-sdpfrag' }, body: (await req.text()).slice(0, 20_000) });
+      const res = await speak(key, address, method === 'DELETE' ? { method }
+        : { method, headers: { 'content-type': 'application/trickle-ice-sdpfrag' }, body: (await req.text()).slice(0, 20_000) }).catch(() => null);
+      if (method === 'DELETE' && !res?.ok && res?.status !== 404) await desk(env, 'retry', { id: call });
     }
     return new Response(null, { status: 204 });
   }
@@ -201,7 +209,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     if (!req.body || size < 1_000 || size > CLIP_BYTES) return problem(413, 'clip_size', 'The clip is empty or too long.');
     if (!(await spend(env, req, 'read', Number(env.READS_PER_VISITOR), Number(env.READS_PER_DAY)))) return LIMIT();
     const res = await upload(env, req.body, size, type);
-    if (!res.ok) return refused(res);
+    if (!res.ok) { await refund(env, req, 'read', res); return refused(res); }
     const file = (await res.json()) as { id: string };
     await desk(env, 'keep', { id: file.id });
     return json({ file: file.id }, 202);

@@ -10,7 +10,7 @@ export const MONTH = 30 * DAY;
 /** A clip that nobody came back for. */
 const CLIP_MS = 10 * MINUTE;
 
-export interface DeskEnv { SIGN_SPEAK_API_KEY: string; CALL_MINUTES: string; CALL_MINUTES_PER_DAY: string }
+export interface DeskEnv { SIGN_SPEAK_API_KEY: string; CALL_MINUTES: string; CALL_MINUTES_PER_DAY: string; CALL_MINUTES_PER_VISITOR: string }
 export interface Reply { at: number; by: string; booked: string; text: string }
 export interface Letter { form: string; subject: string; from: string; at: number; replies?: Reply[] }
 
@@ -25,7 +25,7 @@ export class Desk {
     this.#env = env;
     state.storage.sql.exec(`
       CREATE TABLE IF NOT EXISTS uses (day INTEGER, what TEXT, who TEXT, n INTEGER, PRIMARY KEY (day, what, who));
-      CREATE TABLE IF NOT EXISTS calls (id TEXT PRIMARY KEY, secret TEXT, url TEXT, made INTEGER, started INTEGER, ends INTEGER, ended INTEGER);
+      CREATE TABLE IF NOT EXISTS calls (id TEXT PRIMARY KEY, who TEXT, secret TEXT, url TEXT, made INTEGER, started INTEGER, ends INTEGER, ended INTEGER);
       CREATE TABLE IF NOT EXISTS clips (id TEXT PRIMARY KEY, at INTEGER);
       CREATE TABLE IF NOT EXISTS letters (id TEXT PRIMARY KEY, key TEXT, form TEXT, subject TEXT, sender TEXT, at INTEGER);
       CREATE TABLE IF NOT EXISTS replies (letter TEXT, at INTEGER, sender TEXT, booked TEXT, text TEXT);
@@ -36,7 +36,8 @@ export class Desk {
     const job = new URL(req.url).pathname.slice(1);
     const body = (await req.json()) as any;
     const jobs: Record<string, (b: any) => unknown> = {
-      spend: (b) => this.spend(b), hold: (b) => this.hold(b), take: (b) => this.take(b), placed: (b) => this.placed(b), where: (b) => this.where(b), ended: (b) => this.ended(b),
+      spend: (b) => this.spend(b), refund: (b) => this.refund(b),
+      hold: (b) => this.hold(b), take: (b) => this.take(b), placed: (b) => this.placed(b), where: (b) => this.where(b), ended: (b) => this.ended(b), retry: (b) => this.retry(b),
       keep: (b) => this.keep(b), toss: (b) => this.toss(b), letter: (b) => this.letter(b), read: (b) => this.read(b), reply: (b) => this.reply(b),
     };
     if (!Object.hasOwn(jobs, job)) return new Response(null, { status: 404 });
@@ -55,29 +56,37 @@ export class Desk {
     this.#all('DELETE FROM uses WHERE day < ?', day);
     const used = (w: string) => Number(this.#all('SELECT n FROM uses WHERE day = ? AND what = ? AND who = ?', day, what, w)[0]?.n ?? 0);
     if (used(who) >= mine || used('everyone') >= all) return false;
-    if (what === 'call' && this.#connected() >= Number(this.#env.CALL_MINUTES_PER_DAY) * MINUTE) return false;
+    if (what === 'call' && this.#spent(who)) return false;
     for (const w of [who, 'everyone']) this.#all('INSERT INTO uses VALUES (?, ?, ?, 1) ON CONFLICT DO UPDATE SET n = n + 1', day, what, w);
     await this.#wake();
     return true;
   }
 
-  /** How long calls were connected today. An open call counts in full until it ends. */
-  #connected() {
-    return Number(this.#all('SELECT SUM(COALESCE(ended, ends) - started) AS ms FROM calls WHERE started >= ?', midnight())[0]?.ms ?? 0);
+  /** Sign-Speak could not do it, so this use did not happen. */
+  refund({ what, who }: { what: string; who: string }) {
+    this.#all("UPDATE uses SET n = n - 1 WHERE day = ? AND what = ? AND who IN (?, 'everyone') AND n > 0", midnight(), what, who);
+  }
+
+  /** Are today's minutes gone, for everybody or for this visitor? An open call counts in full until it ends. */
+  #spent(who: string) {
+    const [m] = this.#all(`SELECT SUM(COALESCE(ended, ends) - started) AS everyone,
+      SUM(CASE WHEN who = ? THEN COALESCE(ended, ends) - started END) AS mine FROM calls WHERE started >= ?`, who, midnight());
+    return Number(m.everyone ?? 0) >= Number(this.#env.CALL_MINUTES_PER_DAY) * MINUTE
+      || Number(m.mine ?? 0) >= Number(this.#env.CALL_MINUTES_PER_VISITOR) * MINUTE;
   }
 
   /* ---------- live calls ---------- */
 
   /** Keeps the one-use secret of a call here, so the browser never sees it. */
-  hold({ id, secret }: { id: string; secret: string }) {
+  hold({ id, secret, who }: { id: string; secret: string; who: string }) {
     this.#all('DELETE FROM calls WHERE made < ?', Date.now() - 2 * DAY);
-    this.#all('INSERT INTO calls (id, secret, made) VALUES (?, ?, ?)', id, secret, Date.now());
+    this.#all('INSERT INTO calls (id, who, secret, made) VALUES (?, ?, ?, ?)', id, who, secret, Date.now());
   }
 
-  /** Hands the secret out once, and starts the clock. */
+  /** Hands the secret out once, and starts the clock. Somebody may hold many tickets, so the minutes count here too. */
   async take({ id }: { id: string }) {
-    const [call] = this.#all('SELECT secret FROM calls WHERE id = ? AND secret IS NOT NULL', id);
-    if (!call) return null;
+    const [call] = this.#all('SELECT secret, who FROM calls WHERE id = ? AND secret IS NOT NULL', id);
+    if (!call || this.#spent(call.who)) return null;
     const now = Date.now();
     this.#all('UPDATE calls SET secret = NULL, started = ?, ends = ? WHERE id = ?', now, now + Number(this.#env.CALL_MINUTES) * MINUTE, id);
     await this.#wake();
@@ -98,6 +107,12 @@ export class Desk {
     const url = this.where({ id });
     this.#all('UPDATE calls SET ended = MIN(ends, ?) WHERE id = ? AND ended IS NULL', Date.now(), id);
     return url;
+  }
+
+  /** Sign-Speak did not take the hang-up, so the alarm tries again. */
+  async retry({ id }: { id: string }) {
+    this.#all('UPDATE calls SET ends = ended, ended = NULL WHERE id = ? AND ended IS NOT NULL', id);
+    await this.#wake();
   }
 
   /* ---------- clips that Sign-Speak is reading ---------- */
@@ -138,14 +153,17 @@ export class Desk {
 
   /* ---------- the clock ---------- */
 
-  /** Sets one alarm for whatever is due next. */
+  /** Sets one alarm for whatever is due next. It can come forward, but nobody's visit may push it back. */
   async #wake() {
     const [{ due }] = this.#all(`SELECT MIN(t) AS due FROM (
       SELECT MIN(ends) AS t FROM calls WHERE started IS NOT NULL AND ended IS NULL
       UNION ALL SELECT MIN(at) + ${CLIP_MS} FROM clips
       UNION ALL SELECT MIN(at) + ${MONTH} FROM letters
       UNION ALL SELECT MIN(day) + ${DAY} FROM uses)`);
-    if (due) await this.#state.storage.setAlarm(Math.max(Number(due), Date.now() + 15_000));
+    if (!due) return;
+    const at = Math.max(Number(due), Date.now() + 15_000);
+    const set = await this.#state.storage.getAlarm();
+    if (set === null || at < set) await this.#state.storage.setAlarm(at);
   }
 
   /** Hangs up calls that ran too long, and forgets what is no longer needed. */

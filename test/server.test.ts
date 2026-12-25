@@ -17,7 +17,7 @@ function setup(reply: (sent: Sent) => Response = signSpeak(), limits: Partial<En
     sent.push(one);
     return reply(one);
   }) as typeof fetch;
-  const vars = { SIGN_SPEAK_API_KEY: KEY, CALLS_PER_VISITOR: '9', CALLS_PER_DAY: '9', CALL_MINUTES: '10', CALL_MINUTES_PER_DAY: '100', READS_PER_VISITOR: '9', READS_PER_DAY: '9', ...limits };
+  const vars = { SIGN_SPEAK_API_KEY: KEY, CALLS_PER_VISITOR: '9', CALLS_PER_DAY: '9', CALL_MINUTES: '10', CALL_MINUTES_PER_DAY: '100', CALL_MINUTES_PER_VISITOR: '100', READS_PER_VISITOR: '9', READS_PER_DAY: '9', ...limits };
   const local = localDesk(Desk, vars);
   const env = { ...vars, DESK: local.namespace, ASSETS: { fetch: async (u: URL | Request) => new Response(`asset ${new URL(u instanceof Request ? u.url : u).pathname}`) } } as unknown as Env;
   const later: Promise<unknown>[] = [];
@@ -92,13 +92,13 @@ test('the server hangs up a call that nobody ended', async () => {
   await go(`/api/call/${call}`, { method: 'POST', body: 'offer' });
   assert.equal(local.alarm, Date.now() + 10 * 60_000);
   mock.timers.tick(5 * 60_000);
-  await local.desk.alarm();
+  await local.ring();
   assert.ok(!sent.some((s) => s.method === 'DELETE'));
   mock.timers.tick(5 * 60_000 + 1);
-  await local.desk.alarm();
+  await local.ring();
   assert.deepEqual([sent.at(-1)!.method, sent.at(-1)!.url], ['DELETE', 'https://api.sign-speak.com/v1/realtime/calls/call_1']);
   const before = sent.length;
-  await local.desk.alarm();
+  await local.ring();
   assert.equal(sent.length, before);
   mock.timers.reset();
 });
@@ -142,6 +142,85 @@ test('no new calls once the minutes for the day are used', async () => {
   assert.equal(await start(), 429);
   mock.timers.tick(24 * 60 * 60_000);
   assert.equal(typeof await start(), 'string');
+  mock.timers.reset();
+});
+
+test('one visitor cannot use up the minutes of everybody else', async () => {
+  mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 28, 12) });
+  const { go, post } = setup(signSpeak(), { CALL_MINUTES_PER_VISITOR: '20' });
+  const place = async (call: string, ip?: string) => (await go(`/api/call/${call}`, { method: 'POST', body: 'offer', ip })).status;
+  // Five tickets first, because a ticket alone takes no minutes yet.
+  const tickets: string[] = [];
+  for (let i = 0; i < 5; i++) tickets.push(((await (await post('/api/call')).json()) as { call: string }).call);
+  const placed: number[] = [];
+  for (const t of tickets) placed.push(await place(t));
+  assert.deepEqual(placed, [201, 201, 410, 410, 410], 'two open calls of ten minutes are twenty minutes');
+  assert.equal((await post('/api/call')).status, 429);
+  const other = await post('/api/call', {}, '2.2.2.2');
+  assert.equal(other.status, 200);
+  assert.equal(await place(((await other.json()) as { call: string }).call, '2.2.2.2'), 201, 'the next visitor still gets a call');
+  mock.timers.reset();
+});
+
+test('a refusal by Sign-Speak does not use up a turn, but a bad offer does', async () => {
+  let status = 503;
+  const { go, post } = setup(signSpeak({ 'POST /realtime/calls': () => (status === 201 ? new Response('answer', { status, headers: { location: '/v1/realtime/calls/call_9' } }) : Response.json({ error: { code: 'overloaded' } }, { status })) }), { CALLS_PER_VISITOR: '1', CALLS_PER_DAY: '1' });
+  const dial = async () => {
+    const res = await post('/api/call');
+    if (res.status !== 200) return `no ticket (${res.status})`;
+    const { call } = (await res.json()) as { call: string };
+    return (await go(`/api/call/${call}`, { method: 'POST', body: 'offer' })).status;
+  };
+  for (const s of [503, 429, 402, 500]) { status = s; assert.equal(typeof await dial(), 'number', `after ${s} there is still a turn`); }
+  status = 400;
+  assert.equal(await dial(), 502);
+  assert.equal(await dial(), 'no ticket (429)');
+});
+
+test('the same holds for the ticket and for a clip', async () => {
+  let up = false;
+  const down = (ok: () => Response) => () => (up ? ok() : Response.json({ error: { code: 'overloaded' } }, { status: 503 }));
+  const { go, post } = setup(signSpeak({
+    'POST /realtime/client_secrets': down(() => Response.json({ client_secret: { value: 's8k_cs_1' } })),
+    'POST /files': down(() => Response.json({ id: 'file_abcd1234' }, { status: 201 })),
+  }), { CALLS_PER_VISITOR: '1', READS_PER_VISITOR: '1' });
+  for (let i = 0; i < 3; i++) assert.deepEqual([(await post('/api/call')).status, (await go('/api/read', clip())).status], [503, 503]);
+  up = true;
+  assert.deepEqual([(await post('/api/call')).status, (await go('/api/read', clip())).status], [200, 202]);
+  assert.deepEqual([(await post('/api/call')).status, (await go('/api/read', clip())).status], [429, 429]);
+});
+
+test('visitors cannot push back the moment when a forgotten call is hung up', async () => {
+  mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 28, 12) });
+  const { go, post, local } = setup();
+  const { call } = (await (await post('/api/call')).json()) as { call: string };
+  await go(`/api/call/${call}`, { method: 'POST', body: 'offer' });
+  const due = local.alarm;
+  mock.timers.tick(10 * 60_000 - 1000);
+  for (let i = 0; i < 5; i++) { await post('/api/letters', { form: 'SH-1' }, `9.9.9.${i}`); mock.timers.tick(5_000); }
+  assert.equal(local.alarm, due);
+  mock.timers.reset();
+});
+
+test('a hang-up that did not reach Sign-Speak is tried again', async () => {
+  mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 28, 12) });
+  let down = true;
+  const { go, post, sent, local } = setup(signSpeak({ 'DELETE /realtime/calls': () => new Response(null, { status: down ? 503 : 204 }) }));
+  const { call } = (await (await post('/api/call')).json()) as { call: string };
+  await go(`/api/call/${call}`, { method: 'POST', body: 'offer' });
+  mock.timers.tick(60_000);
+  assert.equal((await go(`/api/call/${call}`, { method: 'DELETE' })).status, 204);
+  const hangups = () => sent.filter((s) => s.method === 'DELETE').length;
+  assert.deepEqual([hangups(), local.alarm - Date.now()], [1, 15_000]);
+  mock.timers.tick(15_000);
+  await local.ring();
+  assert.deepEqual([hangups(), local.alarm - Date.now()], [2, 15_000], 'still down');
+  down = false;
+  mock.timers.tick(15_000);
+  await local.ring();
+  mock.timers.tick(15_000);
+  await local.ring();
+  assert.equal(hangups(), 3, 'and then it is over');
   mock.timers.reset();
 });
 
@@ -191,10 +270,10 @@ test('a clip that nobody came back for is deleted after ten minutes', async () =
   const { go, sent, local } = setup();
   await go('/api/read', clip());
   mock.timers.tick(9 * 60_000);
-  await local.desk.alarm();
+  await local.ring();
   assert.ok(!sent.some((s) => s.method === 'DELETE'));
   mock.timers.tick(61_000);
-  await local.desk.alarm();
+  await local.ring();
   assert.equal(sent.at(-1)!.method, 'DELETE');
   mock.timers.reset();
 });
@@ -245,7 +324,7 @@ test('letters are forgotten after 30 days', async () => {
   await post(`/api/letters/${made.id}/replies`, { text: 'Hello' });
   mock.timers.tick(30 * 24 * 60 * 60_000 + 1000);
   assert.equal((await go(`/api/letters/${made.id}`)).status, 404);
-  await local.desk.alarm();
+  await local.ring();
   assert.equal((await post(`/api/letters/${made.id}/replies`, { text: 'Late' })).status, 404);
   mock.timers.reset();
 });

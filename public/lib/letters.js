@@ -1,6 +1,6 @@
 // The paperwork. Every letter is a fixed template with blanks.
-// The template never changes and nothing rewrites the signer's words: each
-// blank holds exactly what they confirmed.
+// The template never changes, and nothing changes the English after the yes:
+// each blank holds exactly what the signer confirmed.
 
 /** @typedef {{ id: string, label: string, ask: string, hint: string, needs?: 'when', optional?: boolean }} Question */
 /** @typedef {{ id: string, label: string, kind: 'text' | 'email' | 'choice', options?: string[], placeholder?: string, required?: boolean }} Typed */
@@ -105,7 +105,7 @@ export function notHere(text, answer = false) {
 /**
  * Turns pasted lines into questions the avatar can ask.
  * @param {string} pasted
- * @returns {{ questions: Question[], refused: string | null, dropped: number }}
+ * @returns {{ questions: Question[], refused: string | null, dropped: string[] }}
  */
 export function questionsFrom(pasted) {
   const refused = notHere(pasted);
@@ -119,13 +119,13 @@ export function questionsFrom(pasted) {
     const needs = /\b(when|date|time|day)\b/i.test(line) ? /** @type {const} */ ('when') : undefined;
     return { id: `q${i + 1}`, label, ask: ask.slice(0, 160), hint: `An answer to the question: ${label}`, needs };
   });
-  return { questions, refused, dropped: lines.length - kept.length };
+  return { questions, refused, dropped: lines.slice(kept.length) };
 }
 
-/** @param {Question[]} questions @returns {Letter} */
-export function customLetter(questions) {
+/** @param {Question[]} questions @param {string[]} [dropped] questions of the form that did not fit @returns {Letter & { dropped: string[] }} */
+export function customLetter(questions, dropped = []) {
   return {
-    id: 'custom', form: 'SH-0', name: 'My own questions', card: '', subject: 'My answers',
+    dropped, id: 'custom', form: 'SH-0', name: 'My own questions', card: '', subject: 'My answers',
     typed: [{ id: 'name', label: 'Your name', kind: 'text', placeholder: 'Maya Ortiz', required: true }],
     questions, open: [], close: [],
   };
@@ -143,12 +143,12 @@ export function tidy(/** @type {string} */ text) {
 }
 
 /**
- * @typedef {{ kind: 'fixed' | 'answer', text: string, label?: string, q?: string }} Line
+ * @typedef {{ kind: 'fixed' | 'answer' | 'name', text: string, label?: string, q?: string }} Line
  * @param {Letter} letter
  * @param {Record<string, string>} typed
  * @param {Record<string, { text: string, locked: boolean }>} answers
- * @param {{ rights?: boolean, replyUrl?: string }} [extra]
- * @returns {Line[]} every line, marked as fixed template or as the signer's own answer
+ * @param {{ rights?: boolean, replyUrl?: string, how?: string | null }} [extra] only what the signer chose to add
+ * @returns {Line[]} every line, marked as fixed template, as the signer's own answer, or as their name
  */
 export function compose(letter, typed, answers, extra = {}) {
   /** @type {Line[]} */
@@ -162,20 +162,20 @@ export function compose(letter, typed, answers, extra = {}) {
   for (const l of letter.close) lines.push({ kind: 'fixed', text: fill(l, typed) });
   if (extra.rights && letter.rights) lines.push({ kind: 'fixed', text: RIGHTS_LINE });
   if (extra.replyUrl) lines.push({ kind: 'fixed', text: `You can reply here in one minute: ${extra.replyUrl}` });
-  lines.push({ kind: 'fixed', text: `Thank you,\n${(typed.name ?? '').trim() || '____'}` });
-  const how = madeWith(letter.questions.map((q) => answers[q.id]).filter((a) => a?.locked && a.text.trim()));
-  if (how) lines.push({ kind: 'fixed', text: how });
+  if (extra.how) lines.push({ kind: 'fixed', text: extra.how });
+  lines.push({ kind: 'fixed', text: 'Thank you,' }, { kind: 'name', text: (typed.name ?? '').trim() || '____' });
   return lines;
 }
 
 /** @param {Line[]} lines */
 export function plainText(lines) {
-  return lines.map((l) => (l.kind === 'answer' ? `${l.label}: ${l.text}` : l.text)).join('\n\n');
+  return lines.map((l, i) => `${!i ? '' : l.kind === 'name' ? '\n' : '\n\n'}${l.kind === 'answer' ? `${l.label}: ${l.text}` : l.text}`).join('');
 }
 
-/** The whole letter as sentences the avatar can sign, without the web address. */
+/** The whole letter as sentences the avatar can sign, one for each line, without the web addresses. */
 export function toSign(/** @type {Line[]} */ lines) {
-  return lines.map((l) => (l.kind === 'answer' ? `${l.label}. ${l.text}` : l.text.replace(/,$/, '.').replace(/ Details: \S+/, '').replace(/,\n/, ' ').replace(/([^.!?])$/, '$1.')));
+  return lines.map((l) => (l.kind === 'answer' ? `${l.label}. ${l.text}`
+    : l.text.replace(/ Details: \S+/, '').replace(/:\s*https?:\/\/\S+/, '.').replace(/,$/, '.').replace(/([^.!?])$/, '$1.')));
 }
 
 /** Questions that still block a finished letter. */

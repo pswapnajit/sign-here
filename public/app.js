@@ -1,5 +1,5 @@
-import { LETTERS, compose, plainText, toSign, openQuestions, questionsFrom, customLetter, notHere, tidy } from './lib/letters.js';
-import { facts, missing, reply, compare } from './lib/check.js';
+import { LETTERS, compose, plainText, toSign, openQuestions, questionsFrom, customLetter, notHere, tidy, madeWith } from './lib/letters.js';
+import { facts, missing, reply, choice, compare } from './lib/check.js';
 import { SignCall } from './lib/signcall.js';
 import { openCamera, blankStream, SampleSigner, Tape } from './lib/camera.js';
 
@@ -7,7 +7,7 @@ const $ = (/** @type {string} */ id) => /** @type {any} */ (document.getElementB
 const wait = (/** @type {number} */ ms) => new Promise((r) => setTimeout(r, ms));
 const SAVED = 'sign-here:1';
 /** People pause to think. This long without signing means the answer is over. */
-const PAUSE_MS = 1700;
+const PAUSE_MS = 2000;
 /** After this long with nothing happening: hang up, stop the camera, and say so. */
 const IDLE_MS = 2.5 * 60_000;
 /** The server ends a call after 10 minutes. Between two questions is a better moment for a new one. */
@@ -19,13 +19,18 @@ const Call = mock ? (await import('/dev/mockcall.js')).MockCall : SignCall;
 
 /** @type {any} */
 const app = {
-  letter: null, typed: {}, answers: {}, at: 0, mode: '', phase: 'home', turn: 0,
-  call: null, connecting: null, refused: false, trouble: '', drops: 0, signing: false,
-  stream: null, sample: null, tape: null, clip: null, blobs: {},
+  letter: null, typed: {}, at: 0, mode: '', phase: 'home', turn: 0,
+  call: null, connecting: null, dialed: 0, place: 0, refused: false, trouble: '', drops: 0, signing: false,
+  stream: null, filming: null, sample: null, tape: null, clip: null,
   /** Second readings still under way, and moments already explained in ASL. */
   pending: new Set(), told: new Set(),
-  kept: null, note: '', auto: false, tries: 0, takes: 0, teach: false, reply: null, rights: false,
+  kept: null, note: '', auto: false, tries: 0, takes: 0, teach: false,
+  ...blank(),
 };
+/** What belongs to one letter. `extras`: they chose what else goes on it. `signed`: their name is on it. */
+function blank() {
+  return { answers: {}, blobs: {}, drafts: {}, reply: null, rights: false, how: false, extras: false, signed: false, watched: false, skipped: false, shown: new Set() };
+}
 /** @type {{ ask: Record<string, any>, ui: Record<string, any>, sample: Record<string, any> }} */
 const clips = await fetch('/clips/manifest.json').then((r) => (r.ok ? r.json() : null)).catch(() => null) ?? { ask: {}, ui: {}, sample: {} };
 
@@ -61,7 +66,7 @@ function show(/** @type {string} */ view) {
 const cards = LETTERS.map((l) => el('button', { type: 'button', className: 'card', onclick: () => setup(l) },
   el('span', {}, el('b', {}, l.name), el('small', {}, l.card)), el('span', { className: 'flag', ariaHidden: 'true' }, 'Sign here')));
 cards.push(el('button', { type: 'button', className: 'card plain', onclick: () => setup(null) },
-  el('span', {}, el('b', {}, 'Use my own questions'), el('small', {}, 'Paste the questions from any form.'))));
+  el('span', {}, el('b', {}, 'Use my own questions'), el('small', {}, 'Paste up to 8 questions from a form.'))));
 $('cards').append(...cards);
 
 if (clips.ui.intro) {
@@ -70,13 +75,17 @@ if (clips.ui.intro) {
 } else $('intro-play').hidden = true;
 $('intro-play').onclick = () => { $('intro-play').hidden = true; $('intro').controls = true; $('intro').play(); };
 
-// "Watch in ASL" next to every part of the page that has a clip.
-for (const box of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('[data-asl]'))) {
-  const clip = clips.ui[box.dataset.asl ?? ''];
-  if (!clip) { box.hidden = true; continue; }
+/** "Watch in ASL" for a part of the page that has a clip. */
+function inAsl(/** @type {string} */ name) {
+  const clip = clips.ui[name];
+  if (!clip) return [];
   const video = /** @type {HTMLVideoElement} */ (el('video', { src: clip.src, muted: true, playsInline: true, controls: true, preload: 'none', hidden: true, ariaLabel: `In ASL: ${clip.text}` }));
   const button = el('button', { type: 'button', className: 'quiet asl', html: `${icon('eye')}<span>Watch in ASL</span>`, onclick: () => { button.hidden = true; video.hidden = false; video.play(); video.focus(); } });
-  box.append(button, video);
+  return [button, video];
+}
+for (const box of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('[data-asl]'))) {
+  box.append(...inAsl(box.dataset.asl ?? ''));
+  box.hidden = !box.children.length;
 }
 
 /** Nothing goes to Sign-Speak before this box is ticked: not the camera, not typed words, not the sample signer. */
@@ -91,39 +100,53 @@ $('demo-go').onclick = () => {
   $('demo-error').textContent = agreed ? '' : AGREE;
   $('demo-agree').setAttribute('aria-invalid', String(!agreed));
   if (!agreed) return $('demo-agree').focus();
-  Object.assign(app, { letter: DEMO, answers: {}, blobs: {}, reply: null, rights: false, auto: true, typed: { name: 'Maya Ortiz', to: 'Lakeside Community College', identity: 'Deaf' } });
+  Object.assign(app, blank(), { letter: DEMO, auto: true, typed: { name: 'Maya Ortiz', to: 'Lakeside Community College', identity: 'Deaf' } });
   begin('sample');
 };
 
-const saved = (() => { try { return JSON.parse(localStorage.getItem(SAVED) ?? 'null'); } catch { return null; } })();
+const stored = () => { try { return JSON.parse(localStorage.getItem(SAVED) ?? 'null'); } catch { return null; } };
+const saved = stored();
 if (saved?.typed?.name && saved.letterId) {
-  const l = saved.letterId === 'custom' ? customLetter(saved.questions ?? []) : LETTERS.find((x) => x.id === saved.letterId);
+  const l = saved.letterId === 'custom' ? customLetter(saved.questions ?? [], saved.dropped) : LETTERS.find((x) => x.id === saved.letterId);
   if (l) {
     const left = openQuestions(l, saved.answers).length;
     $('resume').hidden = false;
-    $('resume').textContent = left ? `Continue my letter (${left} left)` : 'Open my finished letter';
+    $('resume').textContent = left ? `Continue my letter (${left} left)` : saved.signed ? 'Open my finished letter' : 'Continue my letter (only your name is left)';
     $('resume').onclick = () => {
-      Object.assign(app, { letter: l, typed: saved.typed, answers: saved.answers, reply: saved.reply, rights: saved.rights });
-      left ? setup(l) : done();
+      const { typed, answers, reply, rights, how, extras, signed, watched } = stored() ?? saved; // it may have changed since this page was opened
+      Object.assign(app, blank(), { letter: l, typed, answers, reply, rights, how, extras, signed, watched });
+      signed && !openQuestions(l, answers).length ? done() : setup(l);
     };
+    if (saved.reply) {
+      repliesTo(saved.reply).then((replies) => {
+        if (!replies.length) return;
+        $('resume').textContent = 'They answered. See it in ASL';
+        $('resume').className = 'big flagged';
+      }, () => {});
+    }
   }
+}
+
+/** What the office wrote back. Only this browser has the key. */
+async function repliesTo(/** @type {{ id: string, key: string }} */ { id, key }) {
+  const res = await fetch(`/api/letters/${id}?key=${key}`);
+  return /** @type {any[]} */ ((await res.json()).replies ?? []);
 }
 
 function save() {
   if (app.mode === 'sample') return; // a demo must not replace somebody's own letter
-  const answers = Object.fromEntries(Object.entries(app.answers).filter(([, a]) => /** @type {any} */ (a).locked));
+  const { letter, typed, reply, rights, how, extras, signed, watched } = app;
+  const answers = Object.fromEntries(Object.entries(app.answers).filter(([, a]) => /** @type {any} */ (a).locked || /** @type {any} */ (a).skipped));
+  const own = letter.id === 'custom' ? { questions: letter.questions, dropped: letter.dropped } : {};
   try {
-    localStorage.setItem(SAVED, JSON.stringify({
-      letterId: app.letter.id, questions: app.letter.id === 'custom' ? app.letter.questions : undefined,
-      typed: app.typed, answers, reply: app.reply, rights: app.rights,
-    }));
+    localStorage.setItem(SAVED, JSON.stringify({ letterId: letter.id, ...own, typed, answers, reply, rights, how, extras, signed, watched }));
   } catch { /* private window: the letter still works, it just is not kept */ }
 }
 
 /* ---------- setup ---------- */
 
 function setup(/** @type {any} */ letter) {
-  if (letter !== app.letter) Object.assign(app, { answers: {}, reply: null, rights: false, blobs: {} });
+  if (letter !== app.letter) Object.assign(app, blank());
   app.letter = letter;
   $('setup-title').textContent = letter?.name ?? 'Use my own questions';
   $('own').hidden = Boolean(letter);
@@ -144,7 +167,10 @@ function setup(/** @type {any} */ letter) {
 
 document.addEventListener('click', (e) => {
   const go = /** @type {HTMLElement} */ (e.target).closest('[data-go]');
-  if (go) show(/** @type {HTMLElement} */ (go).dataset.go ?? 'home');
+  if (!go) return;
+  app.mode = '';
+  settle(); // whoever goes back does not want a camera that is only now getting ready
+  show(/** @type {HTMLElement} */ (go).dataset.go ?? 'home');
 });
 
 $('setup-form').addEventListener('submit', (/** @type {SubmitEvent} */ e) => {
@@ -158,12 +184,17 @@ $('setup-form').addEventListener('submit', (/** @type {SubmitEvent} */ e) => {
   for (const x of $('setup-form').querySelectorAll('[aria-invalid]')) x.removeAttribute('aria-invalid');
 
   let letter = app.letter;
-  if (!letter || letter.id === 'custom') {
-    const { questions, refused, dropped } = questionsFrom($('own-text').value);
-    if (refused) return stop(`This looks like it is about ${refused}. Please ask a person or an interpreter for help with that.`, $('own-text'));
-    if (!questions.length && !letter) return stop('Paste at least one question.', $('own-text'));
-    if (questions.length) letter = customLetter(questions);
-    if (dropped) $('own-note').textContent = `Only the first 8 questions are used. ${dropped} left out.`;
+  if (!$('own').hidden) {
+    const box = $('own-text');
+    const { questions, refused, dropped } = questionsFrom(box.value);
+    if (refused) return stop(`This looks like it is about ${refused}. Please ask a person or an interpreter for help with that.`, box);
+    if (!questions.length) return stop('Paste at least one question.', box);
+    // Nobody should send half a form without knowing it.
+    if (dropped.length && box.dataset.known !== box.value) {
+      box.dataset.known = box.value;
+      return stop(`This form has ${questions.length + dropped.length} questions, and I can take ${questions.length} at a time. These would be left out: ${dropped.join('; ')}. Take some lines out, or press Start again to go on without them.`, box);
+    }
+    letter = customLetter(questions, dropped);
   }
   const form = new FormData($('setup-form'));
   for (const f of letter.typed) {
@@ -206,10 +237,16 @@ function connect() {
   let lived = false;
   const call = (app.call = new Call(ticket));
   const on = (/** @type {string} */ name, /** @type {(detail: any) => void} */ act) => call.addEventListener(name, (/** @type {any} */ e) => { if (call === app.call) act(e.detail); });
-  app.signing = false;
+  Object.assign(app, { signing: false, dialed: performance.now(), place: 0 });
+  const inLine = () => {
+    if (call !== app.call || !queued()) return;
+    line('waiting', app.place > 1 ? `In line: number ${app.place}` : 'In line');
+    if (app.phase === 'listen' && app.mode === 'camera') $('keys').replaceChildren(...howToStart());
+  };
   on('status', ({ state, place, reason }) => {
+    app.place = place ?? 0;
     if (state === 'connecting') line(state, 'Connecting');
-    if (state === 'waiting') line(state, place ? `In line: number ${place}` : 'In line');
+    if (state === 'waiting') { inLine(); setTimeout(inLine, LINE_MS + 50); }
     if (state === 'live') {
       lived = true;
       app.trouble = '';
@@ -217,6 +254,7 @@ function connect() {
       // The call may come late. What is on screen can now offer more.
       if (app.phase === 'listen' && app.mode === 'camera') invite();
       if (app.phase === 'confirm') confirm();
+      if (app.phase === 'name') askName();
     }
     if (state === 'closed') {
       app.signing = false;
@@ -228,7 +266,10 @@ function connect() {
   on('activity', ({ signing }) => onActivity(signing));
   on('interim', ({ text }) => { if (app.phase === 'signing') pencil(text); });
   on('final', onFinal);
-  on('problem', ({ code }) => { if (app.phase === 'signing' || app.phase === 'reading') unread(code === 'overloaded' ? 'The reading service is busy. Please sign it again, or type it.' : ''); });
+  on('problem', ({ code }) => {
+    if (app.phase === 'signing' || app.phase === 'reading') unread(code === 'overloaded' ? 'The reading service is busy. Please sign it again, or type it.' : '');
+    if (ANSWERS.includes(app.phase) && !call.reading) cue(question());
+  });
   on('log', ({ way, event }) => log(way, event));
   app.connecting = call.open(app.stream.getVideoTracks()[0])
     .then(() => true, (/** @type {any} */ err) => {
@@ -242,11 +283,15 @@ function connect() {
   return app.connecting;
 }
 
+const LINE_MS = 6000;
+/** Every call stands in line for a few seconds, also when nobody else does. Only a longer wait is worth a word. */
+const queued = () => app.call?.state === 'waiting' && (app.place > 1 || performance.now() - app.dialed > LINE_MS);
+
 /** Waits a moment for the call, but never holds anybody up for it. */
-function ready(ms = 6000) {
+function ready(ms = LINE_MS) {
   const opening = connect();
-  if (app.call?.state === 'waiting') return Promise.resolve(false);
-  const inLine = new Promise((r) => app.call?.addEventListener('status', (/** @type {any} */ e) => e.detail.state === 'waiting' && r(false)));
+  if (queued()) return Promise.resolve(false);
+  const inLine = new Promise((r) => app.call?.addEventListener('status', () => queued() && r(false)));
   return Promise.race([opening, inLine, wait(ms).then(() => false)]);
 }
 
@@ -259,12 +304,21 @@ function dropped() {
   if (app.phase === 'signing') $('keys').textContent = 'The live line dropped, but I am still recording. Press “I am done” when you are done.';
   if (app.phase === 'reading') fromClip();
   if (app.phase === 'confirm') confirm();
+  if (app.phase === 'name') askName();
 }
 
 let idle = 0;
 function restless(ms = IDLE_MS) {
   clearTimeout(idle);
-  idle = window.setTimeout(() => (inView('work') && app.phase !== 'fix' ? pause() : app.call?.close()), ms);
+  idle = window.setTimeout(() => {
+    if (inView('work') && app.phase !== 'fix') return pause();
+    // Whoever types may think for a long time. Their words stay, but the line and the camera do not.
+    app.call?.close();
+    if (inView('work')) darken();
+  }, ms);
+}
+function darken() {
+  if (app.mode === 'camera') app.stream?.getTracks().forEach((/** @type {MediaStreamTrack} */ t) => t.stop());
 }
 addEventListener('pagehide', () => app.call?.close());
 
@@ -274,17 +328,22 @@ function pause(text = 'Paused. Press Continue when you are ready.') {
   app.auto = false;
   app.call?.close();
   dropTape();
-  if (app.mode === 'camera') app.stream?.getTracks().forEach((/** @type {MediaStreamTrack} */ t) => t.stop());
+  darken();
   setPhase('paused', {
     cue: text, caption: current()?.ask, look: 'avatar',
     actions: [{ label: 'Continue', icon: 'go', look: 'flagged', on: goOn, key: ' ' }, ...(current() ? [{ label: 'Type it instead', icon: 'type', on: typeIt }] : [])],
   });
+  explain('paused');
 }
 
 async function goOn() {
-  if (!(await film())) return cue('I cannot open your camera. Allow the camera for this page, or type.');
+  const turn = settle();
+  const seen = await film();
+  if (turn !== app.turn) return;
+  if (!seen) return cue('I cannot open your camera. Allow the camera for this page, or type.');
   const q = current();
   if (!q) return finish();
+  app.takes = 0; // the sample signer gets its three tries again
   const a = app.answers[q.id];
   a?.text && !a.locked ? check() : listen();
 }
@@ -294,7 +353,12 @@ async function goOn() {
 /** Opens the camera, or opens it again after a pause. */
 async function film() {
   if (app.mode !== 'camera' || app.stream?.getVideoTracks()[0]?.readyState === 'live') return true;
-  try { app.stream = await openCamera(); } catch { return false; }
+  let stream;
+  try { stream = await (app.filming ??= openCamera()); } catch { return false; } finally { app.filming = null; }
+  // The browser may ask first, and in the meantime they may have chosen to type.
+  if (app.mode !== 'camera') { stream.getTracks().forEach((/** @type {MediaStreamTrack} */ t) => t.stop()); return false; }
+  if (app.stream === stream) return true;
+  app.stream = stream;
   const [track] = app.stream.getVideoTracks();
   track.addEventListener('ended', () => {
     // While someone types, nothing on screen may change. listen() opens the camera again.
@@ -316,21 +380,25 @@ function letGo() {
 
 async function begin(/** @type {string} */ mode) {
   letGo();
+  const turn = settle();
   Object.assign(app, { mode, drops: 0, refused: false, auto: mode === 'sample' });
   $('stage').dataset.mode = mode;
-  $('me-who').textContent = mode === 'sample' ? 'Sample signer (AI avatar)' : 'You';
+  nameMe();
   if (mode === 'sample') {
     app.sample = new SampleSigner(clips.sample.yes?.src ?? '');
     app.sample.rest().catch(() => {});
     app.stream = app.sample.stream;
   } else if (mode === 'type') app.stream = blankStream();
   else if (!(await film())) {
+    if (turn !== app.turn) return;
     if (!inView('setup')) setup(app.letter);
     $('setup-error').textContent = 'I cannot open your camera. Allow the camera for this page, or choose the sample signer, or type.';
     return;
   }
+  if (turn !== app.turn) return; // they pressed something else while the camera was opening
   $('me').srcObject = app.stream;
-  app.at = Math.max(0, app.letter.questions.findIndex(isOpen));
+  const open = app.letter.questions.findIndex(isOpen);
+  app.at = open < 0 ? app.letter.questions.length : open;
   show('work');
   ask();
 }
@@ -348,7 +416,7 @@ function cue(/** @type {string} */ text) { $('cue').textContent = text; }
  */
 function setPhase(phase, s) {
   // Someone who moves by keyboard or switch must not lose their place when the buttons change.
-  const held = /** @type {HTMLElement | null} */ (document.activeElement?.closest('#actions button, #second button, #fixer textarea'));
+  const held = /** @type {HTMLElement | null} */ (document.activeElement?.closest('#actions button, #second button, #fixer textarea, #extras input'));
   const label = held?.textContent;
   app.phase = phase;
   restless();
@@ -361,6 +429,8 @@ function setPhase(phase, s) {
   $('caption').classList.toggle('english', Boolean(s.english));
   $('fixer').hidden = phase !== 'fix';
   $('second').hidden = phase !== 'choose';
+  $('extras').hidden = phase !== 'extras';
+  if (!['check', 'confirm', 'choose'].includes(phase)) hideMine();
   if (phase !== 'check' && phase !== 'confirm') $('chips').replaceChildren();
   const given = app.mode === 'sample' && ['check', 'confirm', 'choose'].includes(phase) ? script() : '';
   $('script').hidden = !given;
@@ -391,7 +461,7 @@ async function present(/** @type {string} */ text, /** @type {any} */ clip) {
 
 /** Some moments are explained in ASL too, the first time they come up. The buttons already work. */
 async function explain(/** @type {string} */ name) {
-  if (!clips.ui[name] || app.told.has(name)) return;
+  if (!clips.ui[name] || app.told.has(name) || app.mode === 'sample') return;
   app.told.add(name);
   await present('', clips.ui[name]);
 }
@@ -404,6 +474,20 @@ async function signLive(/** @type {string} */ text, /** @type {((sentence: strin
   $('live-avatar').hidden = false;
   $('live-avatar').play().catch(() => {});
   return app.call.sign(text, tell);
+}
+
+/** The avatar signs it back. A line that was lost on the way is worth a second try. */
+async function signBack(/** @type {number} */ turn, /** @type {string} */ text, /** @type {((sentence: string) => void) | undefined} */ tell = undefined) {
+  for (let go = 0; go < 2; go++) {
+    await film(); // it is off after a long time of typing
+    if (turn !== app.turn) return false;
+    await ready();
+    if (turn !== app.turn) return false;
+    const { call } = app;
+    if (await signLive(text, tell)) return true;
+    if (turn !== app.turn || call?.state === 'live' || app.refused) return false;
+  }
+  return false;
 }
 
 /** Nothing that was started for an earlier step may run into the next one. */
@@ -422,14 +506,16 @@ function dropTape() {
 
 /** People may start to sign before it is their turn, so the recording is already on. */
 function record() {
+  if (app.tape?.held) dropTape(); // that one belongs to a try that is over
   if (app.mode === 'type' || app.tape) return;
-  try { app.tape = new Tape(app.stream); } catch { /* old browser: no recording, but live reading works */ }
+  try { app.tape = new Tape(app.stream, isLive() && !app.signing); } catch { /* old browser: no recording, but live reading works */ }
 }
 
 async function ask() {
   const q = current();
   if (!q) return finish();
-  if (app.answers[q.id]?.second) return check(); // it was read in two ways after the yes
+  const read = app.answers[q.id];
+  if (read?.text && !read.locked) return check(); // read, but without a yes so far
   const turn = settle();
   app.tries = app.takes = 0;
   if (isLive() && performance.now() - app.call.since > CALL_AGE_MS) app.call.close();
@@ -467,7 +553,7 @@ async function listen(/** @type {string} */ note = '') {
   app.note = note;
   pencil('');
   if (!isLive()) {
-    if (app.connecting && app.call.state !== 'waiting') setPhase('wait', { cue: note || 'Connecting. This takes a few seconds.', caption: q.ask, look: 'me', actions: others() });
+    if (app.connecting && !queued()) setPhase('wait', { cue: note || 'Connecting. This takes a few seconds.', caption: q.ask, look: 'me', actions: others() });
     await ready();
     if (turn !== app.turn) return;
   }
@@ -484,17 +570,22 @@ async function listen(/** @type {string} */ note = '') {
   if (app.signing && isLive()) startReading(60);
 }
 
-/** "Your turn." How to start depends on the line. */
+/** What starts the reading depends on the line. */
+function howToStart() {
+  if (isLive()) return ['Just start signing. Reading starts and stops by itself. Or press ', kbd('Space'), '.'];
+  const why = queued() ? 'All live lines are busy, so you are in line.' : app.trouble || 'The live line is not connected.';
+  return [`${why} You can still sign: press `, kbd('Space'), ' to start and to stop, and I will read the recording.'];
+}
+
+/** "Your turn." */
 function invite() {
   const live = isLive();
-  const why = app.call?.state === 'waiting' ? 'All live lines are busy, so you are in line.' : app.trouble || 'The live line is not connected.';
   setPhase('listen', {
     cue: app.note || 'Your turn. Sign your answer.', caption: current().ask, look: 'me',
     actions: [{ label: live ? 'Start reading now' : 'Start', icon: 'go', look: 'flagged', on: () => startReading(), key: ' ' }, ...others()],
-    keys: live
-      ? ['Just start signing. Reading starts and stops by itself. Or press ', kbd('Space'), '.']
-      : [`${why} You can still sign: press `, kbd('Space'), ' to start and to stop, and I will read the recording.'],
+    keys: howToStart(),
   });
+  if (!live) explain('busy');
 }
 
 function startReading(preroll = 0) {
@@ -509,6 +600,8 @@ function startReading(preroll = 0) {
 
 let quiet = 0;
 let early = 0;
+/** Steps where a short signed reply counts. */
+const ANSWERS = ['confirm', 'choose', 'name'];
 function onActivity(/** @type {boolean} */ signing) {
   app.signing = signing;
   if (app.mode !== 'camera' || !inView('work')) return;
@@ -517,11 +610,17 @@ function onActivity(/** @type {boolean} */ signing) {
   clearTimeout(early);
   if (signing) {
     if (app.phase === 'listen') startReading(20);
-    // Fluent signers often answer before the question is over. Then the avatar stops and watches, as a person would.
+    // Fluent signers often answer before the question is over. Then the question stops and it is their turn.
     else if (app.phase === 'ask') early = window.setTimeout(() => app.phase === 'ask' && listen(), 900);
-    else if (app.phase === 'confirm') hearReply(12);
+    else if (ANSWERS.includes(app.phase)) hearReply(12);
   } else if (app.phase === 'signing') quiet = window.setTimeout(() => stopReading(), PAUSE_MS);
-  else if (app.phase === 'confirm' && app.call.reading) quiet = window.setTimeout(() => app.call.stop(), 700);
+  else if (ANSWERS.includes(app.phase) && app.call.reading) {
+    quiet = window.setTimeout(() => {
+      app.call.stop();
+      // Whoever signs NO may go straight on with the new answer. The recording has to begin after the NO.
+      if (current()) { dropTape(); record(); }
+    }, 700);
+  }
 }
 
 /** `ended` means that Sign-Speak stopped first and its result is already here. */
@@ -548,7 +647,7 @@ async function fromClip() {
 
 function onFinal(/** @type {any} */ f) {
   // A result for a question that is already closed is only worth logging.
-  if (f.tag === `reply:${app.turn}` && app.phase === 'confirm') return heardReply(f.text);
+  if (f.tag === `reply:${app.turn}` && ANSWERS.includes(app.phase)) return heardReply(f.text);
   if (f.tag !== `answer:${app.turn}` || !['signing', 'reading'].includes(app.phase)) return;
   if (app.phase === 'signing') stopReading(true);
   if (f.text.trim()) return gotAnswer(f.text, f.segments);
@@ -569,6 +668,7 @@ async function unread(/** @type {string} */ why = '') {
 function gotAnswer(/** @type {string} */ text, /** @type {any[]} */ segments = [], careful = false) {
   const q = current();
   const a = (app.answers[q.id] = { text: tidy(text), locked: false, how: 'signed', segment: segments[0]?.id });
+  delete app.drafts[q.id];
   const { from, whole } = app.clip ?? {};
   const job = Promise.resolve(app.film).then((blob) => {
     if (!blob) return;
@@ -596,7 +696,8 @@ async function check() {
   if (why) {
     drawPaper();
     const help = why === 'an emergency' ? 'If you need help now, contact emergency services.' : 'Please ask a person or an interpreter for help with that.';
-    return setPhase('refused', { cue: `This looks like it is about ${why}. I cannot help with that.`, caption: `${help} You can also change your answer.`, look: 'avatar', actions: choices().slice(1) });
+    setPhase('refused', { cue: `This looks like it is about ${why}. I cannot help with that.`, caption: `${help} You can also change your answer.`, look: 'avatar', actions: choices().slice(1) });
+    return explain('refused');
   }
   if (a.second) return choose(q, a);
   drawPaper();
@@ -606,16 +707,38 @@ async function check() {
     actions: [{ label: 'Skip watching', icon: 'go', on: () => { settle(); confirm(); } }, ...choices().slice(1)],
   });
   details(a.text, q);
-  for (let go = 0; go < 2; go++) {
-    await ready();
-    if (turn !== app.turn) return;
-    const { call } = app;
-    if (await signLive(a.text)) a.seen = true;
-    if (turn !== app.turn) return;
-    if (a.seen || call?.state === 'live' || app.refused) break; // only a lost line is worth a second try
-  }
+  showMine(q, a);
+  if (await signBack(turn, a.text)) a.seen = true;
+  if (turn !== app.turn) return;
   a.second ? choose(q, a) : confirm();
 }
+
+/** Their own recording runs beside the avatar, so they can compare ASL with ASL. */
+async function showMine(/** @type {any} */ q, /** @type {any} */ a) {
+  const { turn } = app;
+  await Promise.resolve(app.film).catch(() => {}); // it is written a moment after the signing stops
+  const mine = app.blobs[q.id];
+  const v = $('mine-clip');
+  if (turn !== app.turn || !['check', 'confirm', 'choose'].includes(app.phase) || a.how !== 'signed' || !mine) return;
+  if (!v.hidden && v.dataset.url === mine.url) return; // it is already running
+  Object.assign(v, { src: `${mine.url}#t=${mine.from.toFixed(1)}`, hidden: false, onended: () => { v.currentTime = mine.from; v.play().catch(() => {}); } });
+  v.dataset.url = mine.url;
+  v.play().catch(() => {});
+  $('me').hidden = true;
+  $('swap').hidden = false;
+  $('me-who').textContent = app.mode === 'sample' ? 'Sample signer (AI), replay' : 'What you signed';
+}
+
+/** Back to the camera, for example when they start to sign a reply. */
+function hideMine() {
+  if ($('mine-clip').hidden) return;
+  $('mine-clip').pause();
+  $('mine-clip').hidden = $('swap').hidden = true;
+  $('me').hidden = false;
+  nameMe();
+}
+const nameMe = () => { $('me-who').textContent = app.mode === 'sample' ? 'Sample signer (AI avatar)' : 'You'; };
+$('swap').onclick = () => { $('stage').dataset.look = $('stage').dataset.look === 'me' ? 'avatar' : 'me'; };
 
 function details(/** @type {string} */ text, /** @type {any} */ q) {
   const found = facts(text);
@@ -626,43 +749,52 @@ function details(/** @type {string} */ text, /** @type {any} */ q) {
   return lack;
 }
 
-const question = (/** @type {any} */ a) => (a.seen ? 'Is this what you mean?'
-  : isLive() ? 'You have not seen all of it in ASL. Watch it again, or read it. Is this what you mean?'
-    : 'The signing avatar is not connected. Please read it. Is this what you mean?');
+/** What each of these steps asks. */
+const QUESTION = {
+  confirm: () => (app.answers[current().id].seen ? 'Is this what you mean?'
+    : isLive() ? 'You have not seen all of it in ASL. Watch it again, or read it. Is this what you mean?'
+      : 'The signing avatar is not connected. Please read it. Is this what you mean?'),
+  choose: () => 'I read this in two ways. Which is right?',
+  name: () => (sawAll() ? 'Put your name on this letter?' : 'You have not seen all of the letter in ASL. Put your name on it?'),
+};
+/** What a signed reply does at each of them. */
+const REPLY = {
+  confirm: { yes: () => lock(), no: () => again(), again: () => check() },
+  choose: { one: () => pick(0), two: () => pick(1), neither: () => again() },
+  name: { yes: () => signIt(), no: () => changeWhat(), again: () => showLines(theirLines()) },
+};
+const question = (/** @type {string} */ step = app.phase) => /** @type {any} */ (QUESTION)[step]();
+/** Words for the line under the buttons, when a signed reply would be read. */
+const youCanSign = (/** @type {string[]} */ ...signs) => (app.mode === 'camera' && isLive()
+  ? ['You can also sign ', ...signs.flatMap((s, i) => [...(i ? [i === signs.length - 1 ? ' or ' : ', '] : []), el('b', {}, s)]), '.'] : []);
 
-let soon = 0;
 function confirm() {
   const q = current();
   const a = app.answers[q.id];
-  const live = isLive();
-  const sample = app.mode === 'sample';
   setPhase('confirm', {
-    cue: question(a), caption: a.text, english: true, look: 'avatar',
-    actions: [...choices(), { label: 'Watch again', icon: 'eye', on: check }, ...(sample ? [{ label: 'Let the sample signer go on', icon: 'go', look: 'flagged wide', on: () => { app.auto = true; app.tries = 0; sampleReplies(); } }] : [])],
-    keys: app.mode === 'camera' && live ? ['You can also sign ', el('b', {}, 'YES'), ' or ', el('b', {}, 'NO'), '.'] : [],
+    cue: question('confirm'), caption: a.text, english: true, look: 'avatar',
+    actions: [...choices(), { label: 'Watch again', icon: 'eye', on: check }, ...takeOver()],
+    keys: youCanSign('YES', 'NO'),
   });
   const lack = details(a.text, q);
-  if (sample) {
-    clearTimeout(soon);
-    const { turn } = app;
-    if (app.auto) soon = window.setTimeout(() => app.auto && turn === app.turn && app.phase === 'confirm' && sampleReplies(), a.seen ? 1200 : 2600);
-    return;
-  }
-  if (app.signing && live) return hearReply(45);
-  explain(lack ? 'when' : 'confirm');
+  showMine(q, a);
+  if (app.mode === 'sample') return letSampleReply(a.seen ? 1200 : 2600);
+  if (app.signing && isLive()) return hearReply(45);
+  explain(!a.seen && !isLive() ? 'offline' : lack ? 'when' : 'confirm');
 }
 
 function hearReply(/** @type {number} */ preroll) {
   if (app.call.reading || !app.call.read(`reply:${app.turn}`, preroll)) return;
+  hideMine(); // they want to see themselves while they sign
   cue('Reading your reply');
 }
 
 function heardReply(/** @type {string} */ text) {
-  const said = reply(text);
-  if (said === 'yes') return lock();
-  if (said === 'no') return again();
-  if (said === 'again') return check();
-  cue(text.trim() ? `I read “${text.trim()}”. Please choose, or sign YES or NO.` : question(app.answers[current().id]));
+  const { phase } = app;
+  const said = phase === 'choose' ? choice(text) : reply(text);
+  const act = said && /** @type {any} */ (REPLY)[phase][said];
+  if (act) return act();
+  cue(text.trim() ? `I read “${text.trim()}”. Please choose, or sign ${phase === 'choose' ? 'ONE or TWO' : 'YES or NO'}.` : question());
   if (app.mode === 'sample' && app.auto) pressInstead();
 }
 
@@ -687,6 +819,7 @@ function goNext() {
 
 function again() {
   delete app.answers[current().id];
+  delete app.drafts[current().id];
   drawPaper();
   listen();
 }
@@ -711,12 +844,14 @@ function fix(/** @type {boolean} */ empty) {
     ],
   });
   const box = $('fixer-text');
-  box.value = empty ? (app.kept?.q === q.id ? app.kept.a.text : '') : old?.text ?? '';
+  box.value = app.drafts[q.id] ?? (empty ? (app.kept?.q === q.id ? app.kept.a.text : '') : old?.text ?? '');
+  box.oninput = () => { app.drafts[q.id] = box.value; }; // so it is still here after a look at another line
   box.focus();
   function use() {
     if (turn !== app.turn) return;
     const text = tidy(box.value);
     if (!text) return box.focus();
+    delete app.drafts[q.id];
     if (text === old?.text) return check();
     if (app.teach && old?.segment) {
       fetch('/api/feedback', { method: 'POST', body: JSON.stringify({ segment_id: old.segment, correction: text }) }).catch(() => {});
@@ -739,20 +874,39 @@ async function sampleSigns() {
   if (turn === app.turn) stopReading();
 }
 
-const isRight = () => !script() || compare(script(), app.answers[current().id].text).agree;
+/** It knows what it signed, so it checks the English like anybody else: what does it sign now, and which button does the same? */
+function wish() {
+  const right = (/** @type {string} */ text) => !script() || compare(script(), text).agree;
+  if (app.phase === 'name') return { sign: 'yes', press: signIt, button: 'Yes, put my name on it' };
+  if (app.phase === 'choose') {
+    const i = app.two.findIndex(right);
+    if (i >= 0) return { sign: ['one', 'two'][i], press: () => pick(i), button: 'This one' };
+  } else if (right(app.answers[current().id].text)) return { sign: 'yes', press: lock, button: 'Yes' };
+  return { sign: 'no', press: again, button: 'Sign again' };
+}
 
-/** It checks the sign-back like anybody else: YES if it is right, NO if it is not. */
+let soon = 0;
+function letSampleReply(/** @type {number} */ ms) {
+  clearTimeout(soon);
+  const { turn, phase } = app;
+  if (app.auto) soon = window.setTimeout(() => app.auto && turn === app.turn && phase === app.phase && sampleReplies(), ms);
+}
+/** For visitors who pressed something themselves and now want to watch again. */
+const takeOver = () => (app.mode !== 'sample' ? []
+  : [{ label: 'Let the sample signer go on', icon: 'go', look: 'flagged wide', on: () => { app.auto = true; app.tries = 0; sampleReplies(); } }]);
+
 async function sampleReplies() {
   const { turn } = app;
-  const right = isRight();
-  if (!right && ++app.tries > 1) {
+  const { sign } = wish();
+  if (sign === 'no' && ++app.tries > 1) {
     app.auto = false;
     return cue('IRIS read this differently twice. You can fix the words, or let the sample signer go on.');
   }
-  if (!isLive() || !app.call.read(`reply:${turn}`)) return pressInstead();
+  const clip = clips.sample[sign];
+  if (!isLive() || !(clip || mock) || !app.call.read(`reply:${turn}`)) return pressInstead();
+  hideMine();
   $('stage').dataset.look = 'me';
-  cue(`The sample signer signs ${right ? 'YES' : 'NO'}`);
-  const clip = clips.sample[right ? 'yes' : 'no'];
+  cue(`The sample signer signs ${sign.toUpperCase()}`);
   clip ? await app.sample.play(clip.src).catch(() => {}) : await wait(900);
   await wait(300);
   if (turn === app.turn) app.call.stop();
@@ -762,9 +916,10 @@ async function pressInstead() {
   const { turn } = app;
   await wait(1600);
   if (turn !== app.turn || !app.auto) return;
-  cue(`The sample signer presses “${isRight() ? 'Yes' : 'Sign again'}”`);
+  const { press, button } = wish();
+  cue(`The sample signer presses “${button}”`);
   await wait(900);
-  if (turn === app.turn) isRight() ? lock() : again();
+  if (turn === app.turn) press();
 }
 
 /* ---------- a second pair of eyes ---------- */
@@ -809,41 +964,54 @@ async function secondReading(/** @type {Blob} */ blob, /** @type {any} */ q, /**
   a.second = tidy(second.text);
   if (a.locked) {
     a.locked = false;
+    app.signed = false; // their name said yes to other words
     save();
     drawPaper(); // the line says "Look again", and the letter cannot be finished before that
   }
   if (current()?.id === q.id && ['check', 'confirm'].includes(app.phase)) check();
 }
 
-let watching = 0;
 /** Until one is picked there is no "yes" on screen, so the wrong one cannot slip through. */
-function choose(/** @type {any} */ q, /** @type {any} */ a) {
+async function choose(/** @type {any} */ q, /** @type {any} */ a) {
   const turn = settle();
   drawPaper();
-  setPhase('choose', { cue: 'I read this in two ways. Which one did you mean?', look: 'avatar', actions: choices().slice(1) });
+  app.two = [a.text, a.second];
   const opened = performance.now();
-  const pick = (/** @type {string} */ text) => {
-    if (performance.now() - opened < 500) return; // a press meant for the button that was here before
-    app.answers[q.id] = { ...a, text, second: '', seen: false };
-    check();
-  };
-  // Two English sentences are hard to compare if English is the problem, so
-  // each one can be watched in ASL. The words appear when their signing starts.
-  const watch = async (/** @type {string} */ text) => {
-    const mine = ++watching;
-    const here = () => turn === app.turn && mine === watching;
-    $('caption').textContent = '';
-    const live = await ready();
-    if (!here()) return;
-    if (!live) { $('caption').textContent = 'The signing avatar is not connected right now.'; return; }
-    signLive(text, () => { if (here()) $('caption').textContent = text; });
-  };
-  const option = (/** @type {string} */ text) => el('div', { className: 'option' },
-    el('p', {}, text),
-    el('button', { type: 'button', className: 'big', html: `${icon('eye')}<span>Watch</span>`, ariaLabel: `Watch in ASL: ${text}`, onclick: () => watch(text) }),
-    el('button', { type: 'button', className: 'big flagged', ariaLabel: `I meant: ${text}`, onclick: () => pick(text) }, 'This one'));
-  $('second').replaceChildren(option(a.text), option(a.second));
-  explain('two');
+  $('second').replaceChildren(...app.two.map((/** @type {string} */ text, /** @type {number} */ i) => el('div', { className: 'option' },
+    el('b', { className: 'no' }, String(i + 1)), el('p', {}, text),
+    el('button', { type: 'button', className: 'big', html: `${icon('eye')}<span>Watch</span>`, ariaLabel: `Watch ${i + 1} in ASL: ${text}`, onclick: () => watch(i) }),
+    // Not in the first moment: that press was meant for the button that was here before.
+    el('button', { type: 'button', className: 'big flagged', ariaLabel: `I meant ${i + 1}: ${text}`, onclick: () => { if (performance.now() - opened > 500) pick(i); } }, 'This one'))));
+  setPhase('choose', { cue: question('choose'), look: 'avatar', actions: [...choices().slice(1), ...takeOver()], keys: youCanSign('ONE', 'TWO', 'NEITHER') });
+  showMine(q, a);
+  await explain('two');
+  // Two English sentences are hard to compare if English is the problem, so the avatar signs one after the other.
+  if (turn === app.turn && await watch(0)) { await wait(500); if (turn === app.turn) await watch(1); }
+  if (turn === app.turn && app.mode === 'sample') letSampleReply(700);
+}
+
+let watching = 0;
+/** Signs one of the two, and marks it. Resolves true if it was signed to the end. */
+async function watch(/** @type {number} */ i) {
+  const { turn, two } = app;
+  const mine = ++watching;
+  const here = () => turn === app.turn && mine === watching;
+  const mark = (/** @type {number} */ at) => [...$('second').children].forEach((o, n) => o.classList.toggle('now', n === at));
+  mark(-1);
+  $('caption').textContent = '';
+  const live = await ready();
+  if (!here()) return false;
+  if (!live) { $('caption').textContent = 'The signing avatar is not connected right now.'; return false; }
+  const seen = await signLive(two[i], () => { if (here()) { mark(i); $('caption').textContent = two[i]; } });
+  if (here()) mark(-1);
+  return seen && here();
+}
+
+/** The one they meant is signed back once more, and it still needs a yes. So a misread ONE or TWO does no harm. */
+function pick(/** @type {number} */ i) {
+  const q = current();
+  app.answers[q.id] = { ...app.answers[q.id], text: app.two[i], second: '', seen: false };
+  check();
 }
 
 /* ---------- the letter ---------- */
@@ -855,8 +1023,10 @@ function pencil(/** @type {string} */ text) {
 
 /** Takes one answer back. The old words can still be kept. */
 function change(/** @type {any} */ q) {
-  app.kept = { q: q.id, a: { ...app.answers[q.id], second: '' } };
+  const had = app.answers[q.id];
+  app.kept = had?.text ? { q: q.id, a: { ...had, second: '' } } : null;
   delete app.answers[q.id];
+  app.signed = false; // their name comes off until the next yes
   if (inView('work')) {
     app.at = app.letter.questions.indexOf(q);
     ask();
@@ -865,20 +1035,27 @@ function change(/** @type {any} */ q) {
   else setup(app.letter);
 }
 
-function drawPaper() {
+/** The working copy. At the step 'name' the only thing missing is the name. */
+function drawPaper(step = '') {
   const { letter, typed, answers } = app;
-  const skeleton = compose(letter, typed, Object.fromEntries(letter.questions.map((/** @type {any} */ q) => [q.id, { text: 'x', locked: true }])), { rights: false });
+  const skeleton = compose(letter, typed, Object.fromEntries(letter.questions.map((/** @type {any} */ q) => [q.id, { text: 'x', locked: true }])), added());
   $('paper').replaceChildren(
     el('div', { className: 'form-head' }, el('span', {}, `Form ${letter.form}`), el('span', {}, 'Copy 1: yours')),
     el('h2', {}, letter.subject),
     ...skeleton.map((l) => {
-      if (l.kind === 'fixed') return el('p', { className: 'fixed' }, l.text);
+      if (l.kind === 'fixed') return el('p', { className: 'fixed part' }, l.text);
+      if (l.kind === 'name') {
+        const name = el('div', { className: 'blank part name', data: { state: app.signed ? 'locked' : step === 'name' ? 'current' : 'empty' } }, el('span', { className: 'label' }, 'My name'), el('span', { className: 'answer' }, app.signed ? l.text : ''));
+        if (app.signed) name.append(el('span', { className: `stamp${app.fresh === 'name' ? ' fresh' : ''}` }, 'Signed'));
+        else if (step === 'name') name.append(el('span', { className: 'flag', ariaHidden: 'true' }, 'Sign here'));
+        return name;
+      }
       const i = letter.questions.findIndex((/** @type {any} */ q) => q.id === l.q);
       const q = letter.questions[i];
       const a = answers[q.id];
       const here = i === app.at;
       const state = a?.locked ? 'locked' : a?.text && (here || a.second) ? 'pencil' : here ? 'current' : 'empty';
-      const box = el('div', { className: 'blank', data: { state } }, el('span', { className: 'label' }, q.label), el('span', { className: 'answer' }, a?.text ?? ''));
+      const box = el('div', { className: 'blank part', data: { state, q: q.id } }, el('span', { className: 'label' }, q.label), el('span', { className: 'answer' }, a?.text ?? ''));
       if (a?.locked) {
         box.append(el('span', { className: `stamp${app.fresh === q.id ? ' fresh' : ''}${a.how === 'typed' ? ' typed' : ''}` }, a.seen ? 'Checked by me' : 'I said yes'),
           el('button', { type: 'button', className: 'edit', ariaLabel: `Change: ${q.label}`, onclick: () => change(q) }, 'Change'));
@@ -886,7 +1063,27 @@ function drawPaper() {
       return box;
     }),
   );
+  keepInView($('paper').querySelector(app.fresh === 'name' ? '.name' : '[data-state="current"], [data-state="pencil"]'));
   app.fresh = null;
+}
+
+/** On a wide screen the letter scrolls beside the stage. On a small one it is below, and the stage matters more. */
+function keepInView(/** @type {Element | null} */ row) {
+  if (!row || !inView('work') || !matchMedia('(min-width: 961px)').matches) return;
+  row.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+}
+
+/** Marks the line that the avatar is on, sentence by sentence, and none at ''. */
+function follow(/** @type {(Element | undefined)[]} */ rows, /** @type {string[]} */ lines) {
+  const plain = (/** @type {string} */ s) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+  let at = 0;
+  return (/** @type {string} */ sentence) => {
+    const i = sentence ? lines.findIndex((l, n) => n >= at && plain(l).includes(plain(sentence))) : -1;
+    if (sentence && i < 0) return; // written another way: keep the last mark
+    at = Math.max(at, i);
+    rows.forEach((r, n) => r?.classList.toggle('now', n === i));
+    if (i >= 0) keepInView(rows[i] ?? null);
+  };
 }
 
 /* ---------- finished ---------- */
@@ -897,32 +1094,151 @@ const REPLIES = {
   'SH-0': { booked: 'We have your answers.', working: 'We are working on it.', question: 'We have a question.' },
 };
 
-/** The letter is done when nothing is open, and every second reading had its chance. */
+const given = () => app.letter.questions.map((/** @type {any} */ q) => app.answers[q.id]).filter((/** @type {any} */ a) => a?.locked && a.text);
+/** Sentences that are only on the letter because they chose them. */
+const added = () => ({ rights: app.rights, replyUrl: app.reply?.url, how: app.how ? madeWith(given()) : null });
+const theirLines = () => compose(app.letter, app.typed, app.answers, added());
+
+/** Sentences they did not write and that the avatar has not signed to them yet. */
+const unseen = () => theirLines().filter((l) => l.kind === 'fixed' && l.text !== 'Thank you,' && !app.shown.has(l.text));
+const sawAll = () => !unseen().length && given().every((/** @type {any} */ a) => a.seen);
+
+/** The first line that still needs an answer, or -1. A second reading can open one again. */
+const hole = () => app.letter.questions.findIndex((/** @type {any} */ q) => isOpen(q) && (!q.optional || app.answers[q.id]?.second));
+
+/**
+ * No question is left. What is missing now: the sentences they want to add,
+ * the ones that were on the form all along, and at the very end their name.
+ */
 async function finish() {
-  const turn = settle();
+  const open = hole();
+  app.at = open < 0 ? app.letter.questions.length : open;
+  if (open >= 0) return ask();
+  if (app.signed) return done();
+  dropTape();
+  if (!app.extras) return offerExtras();
+  if (unseen().length && !app.skipped) return showLines(unseen(), 'Now the sentences that were on the form');
   if (app.pending.size) {
-    setPhase('wait', { cue: 'Reading your answers a second time', caption: 'This takes a few seconds.', look: 'avatar', actions: [{ label: 'Do not wait', icon: 'go', on: done }] });
+    const turn = settle();
+    drawPaper();
+    const go = () => { app.pending.clear(); finish(); };
+    setPhase('wait', { cue: 'Reading your answers a second time', caption: 'This takes a few seconds.', look: 'avatar', actions: [{ label: 'Do not wait', icon: 'go', on: go }] });
     await Promise.race([Promise.allSettled([...app.pending]), wait(15_000)]);
-    if (turn !== app.turn) return;
+    return turn === app.turn ? go() : undefined;
   }
-  const left = app.letter.questions.findIndex((/** @type {any} */ q) => isOpen(q) && (!q.optional || app.answers[q.id]?.second));
-  if (left < 0) return done();
-  app.at = left;
-  ask();
+  askName();
+}
+
+/** Three sentences that only go on the letter if they want them there. This comes before the name, so nothing is added after it. */
+function offerExtras() {
+  settle();
+  drawPaper();
+  const go = async () => {
+    await app.linking;
+    Object.assign(app, { extras: true, skipped: false });
+    save();
+    finish();
+  };
+  setPhase('extras', { cue: 'Your answers are on the letter. Add anything else?', look: 'avatar', actions: [{ label: 'Go on', icon: 'go', look: 'flagged', on: go, key: ' ' }] });
+  const how = madeWith(given());
+  $('want-reply').checked = Boolean(app.reply);
+  $('want-rights').checked = Boolean(app.rights);
+  $('want-how').checked = Boolean(app.how && how);
+  $('rights-row').hidden = !app.letter.rights;
+  $('how-row').hidden = !how;
+  $('how-text').textContent = how ?? '';
+  $('reply-error').textContent = '';
+  if (app.mode === 'sample' && app.auto) sampleExtras(go);
+  else explain('extras');
+}
+
+async function sampleExtras(/** @type {() => void} */ go) {
+  const { turn } = app;
+  await wait(1500);
+  if (turn !== app.turn || !app.auto) return;
+  if (!$('want-reply').checked) $('want-reply').click(); // so that visitors can be the office at the end
+  await Promise.all([app.linking, wait(1500)]);
+  if (turn === app.turn) go();
+}
+
+/** The avatar signs these lines, and the letter shows where it is. */
+async function showLines(/** @type {any[]} */ lines, cue = 'The whole letter in ASL') {
+  const turn = settle();
+  drawPaper();
+  setPhase('rest', { cue, english: true, look: 'avatar', actions: [{ label: 'Skip watching', icon: 'go', on: () => { app.skipped = true; finish(); } }] });
+  const rows = [...$('paper').querySelectorAll('.part')];
+  const mark = follow(lines.map((l) => rows.find((r) => (l.kind === 'name' ? r.classList.contains('name') : l.q ? r.dataset.q === l.q : r.textContent === l.text))), toSign(lines));
+  await explain('rest');
+  if (turn !== app.turn) return;
+  const seen = await signBack(turn, toSign(lines).join(' '), (sentence) => { restless(); $('caption').textContent = sentence; mark(sentence); });
+  if (turn !== app.turn) return;
+  mark('');
+  if (seen) lines.forEach((l) => app.shown.add(l.text));
+  else app.skipped = true;
+  finish();
+}
+
+/** Their name goes on last, and only with a yes. */
+function askName() {
+  settle();
+  drawPaper('name');
+  setPhase('name', {
+    cue: question('name'), caption: app.typed.name, english: true, look: 'avatar',
+    actions: [
+      { label: 'Yes, put my name on it', icon: 'yes', look: 'go wide', on: signIt, key: 'y' },
+      { label: 'Change something', icon: 'fix', on: changeWhat, key: 'n', manual: true },
+      { label: 'Watch the whole letter', icon: 'eye', on: () => showLines(theirLines()), manual: true },
+      ...takeOver(),
+    ],
+    keys: youCanSign('YES', 'NO'),
+  });
+  if (app.mode === 'sample') return letSampleReply(1500);
+  if (app.signing && isLive()) return hearReply(45);
+  explain('name');
+}
+
+function changeWhat() {
+  settle();
+  drawPaper();
+  setPhase('change', {
+    cue: 'What do you want to change?', look: 'avatar',
+    actions: [
+      ...app.letter.questions.map((/** @type {any} */ q) => ({ label: app.answers[q.id]?.locked ? q.label : `Add: ${q.label}`, icon: 'fix', on: () => change(q) })),
+      { label: 'The extra sentences', icon: 'fix', on: () => { app.extras = false; finish(); } },
+      { label: 'Nothing. Go back', on: askName },
+    ],
+  });
+  explain('change');
+}
+
+function signIt() {
+  if (hole() >= 0) return finish(); // a second reading came back in the meantime
+  const turn = settle();
+  Object.assign(app, { signed: true, watched: sawAll(), fresh: 'name' });
+  save();
+  drawPaper();
+  setPhase('signed', { cue: 'Your name is on the letter', caption: app.typed.name, english: true, look: 'avatar' });
+  setTimeout(() => { if (turn === app.turn) done(); }, 1700);
 }
 
 function done() {
+  if (!app.signed || hole() >= 0) return app.mode ? finish() : setup(app.letter);
   settle();
   letGo();
   app.phase = 'done';
   save();
   drawTheirs();
-  const given = app.letter.questions.map((/** @type {any} */ q) => app.answers[q.id]).filter((/** @type {any} */ a) => a?.locked);
-  $('done-lede').textContent = app.mode === 'sample' ? 'This one belongs to the sample signer. Yours works the same way.'
-    : given.every((/** @type {any} */ a) => a.seen) ? 'You checked every answer. Now it can go.' : 'You said yes to every answer. Now it can go.';
-  $('want-reply').checked = Boolean(app.reply);
-  $('want-rights').checked = Boolean(app.rights);
-  $('rights-row').hidden = !app.letter.rights;
+  const { questions, dropped } = app.letter;
+  $('done-lede').textContent = [
+    app.mode === 'sample' ? 'This one belongs to the sample signer. Yours works the same way.'
+      : app.watched ? 'You watched all of it in ASL before your name went on. Now it can go.' : 'You said yes to every answer. Now it can go.',
+    dropped?.length ? `It has ${questions.length} of the ${questions.length + dropped.length} questions on your form.` : '',
+  ].filter(Boolean).join(' ');
+  $('their-page').hidden = !app.reply;
+  $('their-page').href = app.reply?.url ?? '';
+  $('their-page').textContent = app.mode === 'sample' ? 'Be the office: answer this letter' : 'See the page where they answer';
+  $('replies').hidden = true;
+  app.replied = 0;
   $('done-stage').hidden = true;
   const mine = app.letter.questions.filter((/** @type {any} */ q) => app.answers[q.id]?.locked && app.blobs[q.id] && app.answers[q.id].how === 'signed');
   $('mine').replaceChildren(...(mine.length ? [
@@ -940,17 +1256,15 @@ function done() {
   pollReplies();
 }
 
-const theirLines = () => compose(app.letter, app.typed, app.answers, { rights: app.rights, replyUrl: app.reply?.url });
-
 function drawTheirs() {
   const lines = theirLines();
   $('theirs').replaceChildren(
     el('div', { className: 'form-head' }, el('span', {}, `Form ${app.letter.form}`), el('span', {}, 'Copy 2: theirs')),
     el('h2', {}, app.letter.subject),
     ...lines.map((l) => {
-      if (l.kind !== 'answer') return el('p', { className: 'fixed line' }, l.text);
+      if (l.kind !== 'answer') return el('p', { className: `fixed part ${l.kind}` }, l.text);
       const q = app.letter.questions.find((/** @type {any} */ x) => x.id === l.q);
-      return el('div', { className: 'blank line', data: { state: 'locked' } }, el('span', { className: 'label' }, l.label ?? ''), el('span', { className: 'answer' }, l.text),
+      return el('div', { className: 'blank part', data: { state: 'locked' } }, el('span', { className: 'label' }, l.label ?? ''), el('span', { className: 'answer' }, l.text),
         el('button', { type: 'button', className: 'edit', ariaLabel: `Change: ${l.label}`, onclick: () => change(q) }, 'Change'));
     }),
   );
@@ -965,24 +1279,33 @@ $('copy').onclick = async () => {
   setTimeout(() => { $('copy').textContent = 'Copy the letter'; }, 2200);
 };
 $('print').onclick = () => print();
-$('want-rights').onchange = () => { app.rights = $('want-rights').checked; save(); drawTheirs(); };
-$('want-reply').onchange = async () => {
+/** Anything else to change means that the name comes off, and goes on again at the end. */
+$('more').onclick = () => {
+  Object.assign(app, { signed: false, extras: false });
+  app.mode ? begin(app.mode) : setup(app.letter);
+  app.auto = false; // now it is the visitor who decides
+};
+
+$('want-rights').onchange = () => { app.rights = $('want-rights').checked; save(); drawPaper(); };
+$('want-how').onchange = () => { app.how = $('want-how').checked; save(); drawPaper(); };
+$('want-reply').onchange = () => { app.linking = addLink(); };
+async function addLink() {
   $('reply-error').textContent = '';
-  if (!$('want-reply').checked) { app.reply = null; save(); drawTheirs(); return; }
-  try {
-    const res = await fetch('/api/letters', { method: 'POST', body: JSON.stringify({ form: app.letter.form, subject: app.letter.subject, from: app.typed.name }) });
-    const made = await res.json();
-    if (!res.ok) throw new Error();
-    app.reply = made;
-  } catch {
-    $('want-reply').checked = false;
-    app.reply = null;
-    $('reply-error').textContent = 'I could not make a reply link right now. The letter works without it.';
+  app.reply = null;
+  if ($('want-reply').checked) {
+    try {
+      const res = await fetch('/api/letters', { method: 'POST', signal: AbortSignal.timeout(8000), body: JSON.stringify({ form: app.letter.form, subject: app.letter.subject, from: app.typed.name }) });
+      if (!res.ok) throw new Error();
+      const made = await res.json();
+      if ($('want-reply').checked) app.reply = made;
+    } catch {
+      $('want-reply').checked = false;
+      $('reply-error').textContent = 'I could not make a reply link right now. The letter works without it.';
+    }
   }
   save();
-  drawTheirs();
-  pollReplies();
-};
+  drawPaper();
+}
 $('again').onclick = () => { $('erase').hidden = false; $('again').hidden = true; $('erase-no').focus(); };
 $('erase-no').onclick = () => { $('erase').hidden = true; $('again').hidden = false; $('again').focus(); };
 $('erase-yes').onclick = () => { if (app.mode !== 'sample') try { localStorage.removeItem(SAVED); } catch {} location.href = '/'; };
@@ -991,40 +1314,31 @@ let polling = 0;
 async function pollReplies() {
   clearTimeout(polling);
   if (!app.reply || !inView('done')) return;
-  try {
-    if (!document.hidden) {
-      const letter = await (await fetch(`/api/letters/${app.reply.id}?key=${app.reply.key}`)).json();
-      if (letter.replies?.length && letter.replies.length !== app.shown) {
-        app.shown = letter.replies.length;
-        $('replies').hidden = false;
-        $('replies').replaceChildren(el('h2', {}, 'They answered'), ...letter.replies.map((/** @type {any} */ r) => {
-          const text = [/** @type {any} */ (REPLIES)[app.letter.form]?.[r.booked], r.text].filter(Boolean).join(' ');
-          return el('div', { className: 'reply' }, el('p', { className: 'answer' }, text), el('p', { className: 'note' }, r.by ? `From ${r.by}` : 'No name given'),
-            el('button', { type: 'button', className: 'big flagged', html: `${icon('eye')}<span>See it in ASL</span>`, onclick: () => seeInAsl(text) }));
-        }));
-      }
-    }
-  } catch { /* try again soon */ }
-  polling = window.setTimeout(pollReplies, 12_000);
+  const replies = document.hidden ? [] : await repliesTo(app.reply).catch(() => []); // offline: try again soon
+  if (replies.length && replies.length !== app.replied) {
+    app.replied = replies.length;
+    $('replies').hidden = false;
+    $('replies').replaceChildren(el('h2', {}, 'They answered'), ...inAsl('answered'), ...replies.map((r) => {
+      const text = [/** @type {any} */ (REPLIES)[app.letter.form]?.[r.booked], r.text].filter(Boolean).join(' ');
+      return el('div', { className: 'reply' }, el('p', { className: 'answer' }, text), el('p', { className: 'note' }, r.by ? `From ${r.by}` : 'No name given'),
+        el('button', { type: 'button', className: 'big flagged', html: `${icon('eye')}<span>See it in ASL</span>`, onclick: () => seeInAsl(text) }));
+    }));
+  }
+  clearTimeout(polling);
+  polling = window.setTimeout(pollReplies, 6_000);
 }
+document.addEventListener('visibilitychange', () => { if (!document.hidden) pollReplies(); });
 
 /** The whole letter, with the fixed sentences too: their name is under all of it. */
 $('watch-letter').onclick = () => {
   const lines = toSign(theirLines());
-  const rows = [...$('theirs').querySelectorAll('.line')];
-  const plain = (/** @type {string} */ s) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
-  let at = 0;
-  seeInAsl(lines.join(' '), (sentence) => {
-    const i = sentence ? lines.findIndex((l, n) => n >= at && plain(l).includes(plain(sentence))) : -1;
-    if (sentence && i < 0) return; // written another way: keep the last mark
-    at = Math.max(at, i);
-    rows.forEach((r, n) => r.classList.toggle('now', n === i));
-  });
+  seeInAsl(lines.join(' '), follow([...$('theirs').querySelectorAll('.part')], lines));
 };
 
 /** `tell` hears each sentence as it is signed, and '' at the end. */
 async function seeInAsl(/** @type {string} */ text, /** @type {(sentence: string) => void} */ tell = () => {}) {
   const turn = settle();
+  restless();
   const say = (/** @type {string} */ words) => { $('done-caption').textContent = words; };
   $('done-stage').hidden = false;
   $('done-stage').scrollIntoView({ block: 'nearest' });
@@ -1032,7 +1346,7 @@ async function seeInAsl(/** @type {string} */ text, /** @type {(sentence: string
   app.stream ??= blankStream();
   const live = await ready(15_000);
   if (turn !== app.turn) return;
-  const seen = live && await signLive(text, (sentence) => { say(sentence); tell(sentence); });
+  const seen = live && await signLive(text, (sentence) => { restless(); say(sentence); tell(sentence); });
   tell('');
   if (turn !== app.turn) return;
   if (!seen) say('The signing avatar is not connected right now. Please try again in a minute.');

@@ -6,11 +6,14 @@ const WORDS = {
   'SH-0': { title: (/** @type {string} */ n) => `${n} sent you some answers.`, options: { booked: 'We have your answers', working: 'We are working on it', question: 'We have a question' } },
 };
 
-const res = await fetch(`/api/letters/${id}`);
-const letter = await res.json();
-if (!res.ok) {
+const res = await fetch(`/api/letters/${id}`).catch(() => null);
+const letter = await res?.json().catch(() => null);
+if (res?.status === 404) {
   $('title').textContent = 'This letter is no longer here.';
   $('lede').textContent = 'Reply links work for 30 days. Please write to the person who sent it.';
+} else if (!res?.ok || !letter) {
+  $('title').textContent = 'I could not load the letter.';
+  $('lede').textContent = 'Please load this page again in a minute.';
 } else {
   const words = /** @type {any} */ (WORDS)[letter.form] ?? WORDS['SH-0'];
   $('title').textContent = words.title(letter.from || 'Someone');
@@ -32,7 +35,10 @@ $('form').addEventListener('submit', async (/** @type {SubmitEvent} */ e) => {
   $('agree').setAttribute('aria-invalid', String(!agreed));
   if (!agreed) return $('agree').focus();
   const data = Object.fromEntries(new FormData($('form')));
+  const send = $('form').querySelector('[type=submit]');
+  send.disabled = true; // one press, one reply
   const sent = await fetch(`/api/letters/${id}/replies`, { method: 'POST', body: JSON.stringify(data) }).catch(() => null);
+  send.disabled = false;
   if (!sent?.ok) {
     $('error').textContent = (await sent?.json().catch(() => null))?.error?.message ?? 'That did not send. Please try again.';
     return;

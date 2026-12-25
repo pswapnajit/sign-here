@@ -40,7 +40,7 @@
       S.channel.onmessage = (m) => on(JSON.parse(m.data));
       const go = () => {
         S.send({ type: 'session.created', session: { id: 'call_1' } });
-        if (S.wait) S.send({ type: 'session.waiting', queue_position: 1 });
+        if (S.wait) S.send({ type: 'session.waiting', queue_position: S.place ?? 1 });
         setTimeout(() => S.send({ type: 'session.admitted', session: { id: 'call_1' } }), S.wait);
       };
       if (S.channel.readyState === 'open') go(); else S.channel.onopen = go;

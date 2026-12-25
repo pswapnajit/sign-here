@@ -18,13 +18,16 @@ let good = 0;
 
 const SAMPLE = { purpose: 'I have a biology class at the college.', when: 'The class is on Tuesday at 2 pm.', where: 'It is in room 214.', kind: 'I want an interpreter in person, not on video.' };
 const clip = (text) => ({ src: '/clips/x.webm', text });
-const MANIFEST = { ask: {}, ui: { intro: clip('This is Sign Here.') }, sample: { ...Object.fromEntries(Object.entries(SAMPLE).map(([k, t]) => [`interpreter-${k}`, clip(t)])), yes: clip('Yes.'), no: clip('No.') } };
+const MANIFEST = { ask: {}, ui: { intro: clip('This is Sign Here.') }, sample: { ...Object.fromEntries(Object.entries(SAMPLE).map(([k, t]) => [`interpreter-${k}`, clip(t)])), yes: clip('Yes.'), no: clip('No.'), one: clip('One.'), two: clip('Two.') } };
+const saved = (more = {}) => `localStorage.setItem('sign-here:1', '${JSON.stringify({ letterId: 'interpreter', typed: { name: 'Maya Ortiz', to: 'Lakeside Community College', identity: 'Deaf' }, answers: Object.fromEntries(Object.entries(SAMPLE).map(([k, text]) => [k, { text, locked: true, seen: true, how: 'signed' }])), extras: true, signed: true, watched: true, ...more })}')`;
+/** Runs long waits of the app in a moment, for example { 150000: 2500 }. */
+const sooner = (waits) => `{ const real = window.setTimeout; const waits = ${JSON.stringify(waits)}; window.setTimeout = (f, ms, ...a) => real(f, waits[ms] ?? ms, ...a); }`;
 
 /**
  * Opens the site. `second` is what the careful reading returns for each question.
- * Without one, it agrees with the live reading.
+ * Without one, it agrees with the live reading. `hold` keeps a result back until its promise is done.
  */
-async function visit(browser, name, { second = {}, late = 0, size = { width: 1280, height: 860 }, camera = true, clips = false, peer = false, before = null } = {}) {
+async function visit(browser, name, { second = {}, late = 0, hold = {}, fast = false, size = { width: 1280, height: 860 }, camera = true, clips = false, peer = false, before = null } = {}) {
   const context = await browser.newContext({ viewport: size, permissions: browser === chrome && camera ? ['camera', 'clipboard-read', 'clipboard-write'] : [] });
   context.setDefaultTimeout(12_000);
   const page = await context.newPage();
@@ -40,6 +43,7 @@ async function visit(browser, name, { second = {}, late = 0, size = { width: 128
     if (req.method() === 'POST') { const { q } = req.postDataJSON(); live[q] = await page.evaluate(() => globalThis.mockLast).catch(() => ''); return route.fulfill({ status: 202, json: { job: `slrtx_${q}` } }); }
     const q = path.split('slrtx_')[1];
     if (late) await new Promise((r) => setTimeout(r, late));
+    if (hold[q] && !(await Promise.race([hold[q].then(() => true), new Promise((r) => setTimeout(r, 50))]))) return route.fulfill({ json: { status: 'processing' } }).catch(() => {});
     const text = second[q] ?? live[q] ?? 'I have a biology class at the college.';
     return route.fulfill({ json: { id: `slrtx_${q}`, status: 'completed', model: 'mock', text } }).catch(() => {});
   });
@@ -48,7 +52,8 @@ async function visit(browser, name, { second = {}, late = 0, size = { width: 128
     await page.route('**/clips/*.webm', (r) => r.fulfill({ contentType: 'video/webm', body: readFileSync(dev('clip.webm')) }));
   }
   if (peer) await page.addInitScript({ path: dev('peer.js') });
-  if (before) await page.addInitScript(before);
+  for (const b of [before].flat()) if (b) await page.addInitScript(b);
+  if (fast) await page.addInitScript(() => Object.assign(globalThis, { mockSign: 150, mockSlow: 100 }));
   const p = {
     page, errors, asked,
     check: (what, ok, more = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} [${name}] ${what}${more ? `  ${more}` : ''}`); ok ? good++ : bad++; },
@@ -66,6 +71,13 @@ async function visit(browser, name, { second = {}, late = 0, size = { width: 128
     async answer() { await page.waitForFunction(() => ['ask', 'listen'].includes(document.getElementById('stage').dataset.phase)); await page.evaluate(() => [...document.querySelectorAll('#actions button')].find((b) => b.textContent === 'I am ready to answer')?.click()); return this.phase('listen'); },
     async sign() { await this.answer(); await this.live(); await this.press('Start reading now'); await this.phase('signing'); await page.waitForTimeout(250); await this.press('I am done'); },
     async yes() { await this.phase('confirm'); await this.press('Yes, that is what I mean'); await this.phase('locked'); },
+    /** Signs a short reply: a movement, then stillness. */
+    async signs(text) { await this.set({ mockReply: text }); await this.move(true); await page.waitForTimeout(150); await this.move(false); },
+    /** Four answers and no fifth one. */
+    async answers() { for (let i = 0; i < 4; i++) { await this.sign(); await this.yes(); } await this.phase('ask'); await this.answer(); await this.press('Skip this one'); },
+    /** From the last answer to the finished page. */
+    async name() { await this.phase('extras', 25_000); await this.press('Go on'); await this.phase('rest'); await this.press('Skip watching'); await this.phase('name', 20_000); await this.press('Yes, put my name on it'); return this.view('done'); },
+    camera: () => page.evaluate(() => document.getElementById('me').srcObject?.getTracks().map((t) => t.readyState).join() ?? 'none'),
   };
   await page.goto(peer ? base : `${base}/?dev=mock`);
   return p;
@@ -136,17 +148,22 @@ const scenarios = {
       await page.waitForTimeout(150); await page.keyboard.press('Space'); await phase('signing'); await page.waitForTimeout(300); await page.keyboard.press('Space');
       await phase('confirm'); await page.keyboard.press('y'); await phase('locked');
     }
-    check('five answers with the keyboard only', await p.view('done', 20_000));
+    await phase('extras');
+    await page.focus('#want-how'); await page.keyboard.press('Space');
+    await page.focus('#cue'); await page.keyboard.press('Space');
+    await phase('name', 25_000); await page.keyboard.press('y');
+    check('five answers and a name with the keyboard only', await p.view('done', 20_000));
     check('the camera is off and the call is over', await page.evaluate(() => document.getElementById('me').srcObject.getTracks().every((t) => t.readyState === 'ended') && mockCall.state === 'closed'));
-    check('says what was checked', (await page.textContent('#done-lede')) === 'You checked every answer. Now it can go.');
+    check('says what was checked', (await page.textContent('#done-lede')) === 'You watched all of it in ASL before your name went on. Now it can go.', await page.textContent('#done-lede'));
     const film = await page.evaluate(async () => { const v = document.querySelector('#mine video'); v.click(); await new Promise((r) => setTimeout(r, 500)); return { n: document.querySelectorAll('#mine video').length, w: v.videoWidth, t: v.currentTime }; });
     check('each answer keeps its own clip', film.n === 5 && film.w === 640 && film.t > 0, JSON.stringify(film));
     await page.click('#copy');
     const copied = await page.evaluate(() => navigator.clipboard.readText());
-    check('the copied letter is complete', /Hello Lakeside/.test(copied) && /Maya Ortiz/.test(copied) && /checked them in ASL/.test(copied));
+    check('the copied letter is complete, and the name is the end of it', /Hello Lakeside/.test(copied) && /checked them in ASL before sending this letter\.\n\nThank you,\nMaya Ortiz$/.test(copied), copied.slice(-90));
+    check('no line is pushed to the side', await page.evaluate(() => new Set([...document.querySelectorAll('#theirs .fixed')].map((l) => Math.round(l.getBoundingClientRect().left))).size === 1));
 
     await page.click('#watch-letter');
-    const lit = await page.waitForFunction(() => document.querySelector('#theirs .line.now .label')?.textContent === 'What it is for', null, { timeout: 15_000 }).then(() => true, () => false);
+    const lit = await page.waitForFunction(() => document.querySelector('#theirs .part.now .label')?.textContent === 'What it is for', null, { timeout: 15_000 }).then(() => true, () => false);
     check('the avatar signs the whole letter and marks the line it is on', lit, await page.textContent('#done-caption'));
     await page.click('#done-stop');
     check('and can be stopped', await page.evaluate(() => document.getElementById('done-stage').hidden && mockCall.state === 'closed' && !document.querySelector('.now')));
@@ -155,21 +172,23 @@ const scenarios = {
     check('one answer can be changed from here', await phase('ask') && (await p.locked()) === 4);
     check('the terms are not asked again', await page.evaluate(() => document.body.dataset.view === 'work'));
     await page.click('text=Keep what I had');
-    check('or kept', await p.view('done', 15_000) && (await page.textContent('#theirs')).includes('every Tuesday at 2 pm'));
+    check('or kept, and the name waits for a new yes', await phase('name', 15_000) && (await page.textContent('#paper .name')).includes('Sign here'));
+    await p.press('Yes, put my name on it');
+    check('then it is ready again', await p.view('done', 15_000) && (await page.textContent('#theirs')).includes('every Tuesday at 2 pm'));
 
     await end(p, 'e2e-letter');
   },
   async 'finished letter'() {
-    const answers = Object.fromEntries(Object.entries(SAMPLE).map(([k, text]) => [k, { text, locked: true, seen: true, how: 'signed' }]));
-    const p = await visit(chrome, 'finished letter', { before: `localStorage.setItem('sign-here:1', '${JSON.stringify({ letterId: 'interpreter', typed: { name: 'Maya Ortiz', to: 'Lakeside Community College', identity: 'Deaf' }, answers })}')` });
+    const reply = await (await fetch(`${base}/api/letters`, { method: 'POST', headers: { origin: base }, body: JSON.stringify({ form: 'SH-1', subject: 'Request', from: 'Maya Ortiz' }) })).json();
+    const p = await visit(chrome, 'finished letter', { before: saved({ reply }), fast: true });
     const { page, check } = p;
     await page.click('text=Open my finished letter');
-    check('a saved letter opens again', await p.view('done') && (await page.textContent('#theirs')).includes('Tuesday at 2 pm'));
-    await page.check('#want-reply');
-    await page.waitForFunction(() => /reply here in one minute/.test(document.getElementById('theirs').textContent));
-    const url = await page.evaluate(() => [...document.querySelectorAll('#theirs .line')].map((l) => l.textContent).find((t) => t.includes('/r/')).match(/http\S+/)[0]);
+    check('a saved letter opens again', await p.view('done') && (await page.textContent('#theirs')).includes('Tuesday at 2 pm') && (await page.textContent('#theirs')).includes('reply here in one minute'));
+    await page.click('#theirs .blank >> nth=1 >> text=Change');
+    await p.view('setup'); await page.click('.back'); await page.click('text=Open my finished letter');
+    check('changing your mind about a change loses nothing', await p.view('done') && (await page.locator('#theirs .blank').count()) === 4, `${await page.locator('#theirs .blank').count()} answers`);
     const office = await page.context().newPage();
-    await office.goto(url);
+    await office.goto(await page.getAttribute('#their-page', 'href'));
     await office.check('[name=booked][value=booked]');
     await office.fill('[name=text]', 'Dana will be there at 1:45 pm.');
     await office.fill('[name=by]', 'Front desk');
@@ -178,13 +197,16 @@ const scenarios = {
     await office.check('#agree');
     await office.click('text=Send my reply');
     check('the office can answer', await office.waitForSelector('text=Sent. Thank you.').then(() => true, () => false));
+    await office.goto(base); // the same browser, as if they came back another day
+    check('the first page says that they answered', await office.waitForSelector('text=They answered. See it in ASL').then(() => true, () => false));
+    await office.goto(`${base}/r/nothing-here`);
+    check('a link that is over says so', await office.waitForSelector('text=This letter is no longer here.').then(() => true, () => false));
+    await office.route('**/api/letters/**', (r) => r.fulfill({ status: 500, json: {} })); await office.goto(reply.url);
+    check('trouble on our side does not say that', await office.waitForSelector('text=I could not load the letter.').then(() => true, () => false));
     await office.close();
     check('and the answer arrives', await page.waitForSelector('#replies .reply', { timeout: 20_000 }).then(() => true, () => false), await page.textContent('#replies').catch(() => ''));
     await page.click('#replies >> text=See it in ASL');
     check('in ASL', await page.waitForFunction(() => globalThis.mockSigned?.some((t) => t.includes('Dana will be there'))).then(() => true, () => false));
-    await page.route('**/api/letters', (r) => r.fulfill({ status: 429, json: { error: { code: 'daily_limit' } } }));
-    await page.uncheck('#want-reply'); await page.click('#want-reply');
-    check('a reply link that fails says so', await page.waitForFunction(() => document.getElementById('reply-error').textContent.includes('works without it')).then(() => true, () => false) && !(await page.isChecked('#want-reply')));
     await page.click('#again');
     check('erasing takes a second press', await page.isVisible('#erase'));
     await page.click('#erase-yes');
@@ -199,16 +221,26 @@ const scenarios = {
     await phase('ask');
     await p.sign();
     check('shows both and asks', await phase('choose', 9000));
-    await page.screenshot({ path: 'work/e2e-second.png' });
     check('there is no yes until one is picked', (await page.locator('#actions >> text=Yes').count()) === 0);
-    await page.click('#second .option >> nth=1 >> text=Watch');
-    await page.waitForFunction(() => document.getElementById('caption').textContent !== '');
-    check('each reading can be watched in ASL before choosing', (await p.caption()) === 'I have a chemistry test at the college.' && (await p.locked()) === 0);
-    await page.waitForTimeout(500);
-    await page.click('#second .option >> nth=1 >> text=This one');
-    check('the chosen words are signed back again before the yes', (await phase('check')) && (await phase('confirm')) && (await p.caption()) === 'I have a chemistry test at the college.' && (await p.locked()) === 0, await p.caption());
+    const lit = (n) => page.waitForFunction((i) => [...document.querySelectorAll('#second .option')].findIndex((o) => o.classList.contains('now')) === i, n, { timeout: 8000 }).then(() => true, () => false);
+    check('signs the first reading by itself, and marks it', await lit(0) && (await p.caption()) === 'I have a biology class at the college.', await p.caption());
+    await page.screenshot({ path: 'work/e2e-second.png' });
+    check('and then the second', await lit(1) && (await p.caption()) === 'I have a chemistry test at the college.' && (await p.locked()) === 0, await p.caption());
+    await p.signs('Hello.');
+    check('any other sign asks again', await page.waitForFunction(() => /ONE or TWO/.test(document.getElementById('cue').textContent)).then(() => true, () => false) && (await p.now()) === 'choose', await p.cue());
+    await p.signs('Two.');
+    check('signing TWO picks the second, which is signed back before the yes', (await phase('check')) && (await phase('confirm')) && (await p.caption()) === 'I have a chemistry test at the college.' && (await p.locked()) === 0, await p.caption());
     await p.press('Sign again');
     check('signing again starts over', await phase('listen'));
+    await p.sign(); await phase('choose', 9000);
+    await page.click('#second .option >> nth=1 >> text=Watch');
+    check('one of them can be watched again', await lit(1));
+    await p.signs('Neither.');
+    check('NEITHER starts over too', await phase('listen', 5000));
+    await p.sign(); await phase('choose', 9000); await page.waitForTimeout(600);
+    const first = await page.textContent('#second .option p');
+    await page.click('#second .option >> nth=0 >> text=This one');
+    check('the buttons still work', await phase('check') && await phase('confirm') && (await p.caption()) === first && !first.includes('chemistry'), first);
     await end(p);
   },
   async 'late second reading'() {
@@ -226,7 +258,7 @@ const scenarios = {
     await page.waitForTimeout(600);
     await page.click('#second .option >> nth=0 >> text=This one');
     await p.yes();
-    check('then the letter is done', await p.view('done', 25_000));
+    check('then the letter is done', await p.name());
     await end(p);
   },
   async 'line trouble'() {
@@ -266,19 +298,25 @@ const scenarios = {
     await end(p);
   },
   async 'nobody there'() {
-    const p = await visit(chrome, 'nobody there', { before: () => { const real = window.setTimeout; window.setTimeout = (f, ms, ...a) => real(f, ms === 150_000 ? 2500 : ms, ...a); } });
+    const p = await visit(chrome, 'nobody there', { before: sooner({ 150000: 2500 }) });
     const { page, check, phase } = p;
     await fillIn(p);
     await phase('ask'); await page.click('text=I am ready to answer'); await phase('listen'); await p.live();
     check('after a while it pauses', await phase('paused', 8000), await p.cue());
     check('with the camera and the call off', await page.evaluate(() => document.getElementById('me').srcObject.getTracks().every((t) => t.readyState === 'ended') && mockCall.state === 'closed'));
     await p.press('Continue');
-    check('and goes on where it was', await phase('listen') && await page.evaluate(() => document.getElementById('me').srcObject.getTracks().every((t) => t.readyState === 'live')));
+    check('and goes on where it was', await phase('listen') && (await p.camera()) === 'live');
+    await p.press('Type it instead'); await phase('fix');
+    await page.fill('#fixer-text', 'I have to think about this');
+    await page.waitForTimeout(3000);
+    check('somebody who types is not interrupted, but the camera goes off', (await p.now()) === 'fix' && (await page.inputValue('#fixer-text')) === 'I have to think about this' && (await p.camera()) === 'ended', await p.camera());
+    await p.press('Check it in ASL');
+    check('and comes back for the sign-back', await phase('confirm', 15_000) && (await p.camera()) === 'live' && (await p.cue()) === 'Is this what you mean?', await p.cue());
     await end(p);
   },
   async 'sample signer by itself'() {
     const said = [SAMPLE.purpose, 'The class is on Thursday at 2 pm.', SAMPLE.when, SAMPLE.where, SAMPLE.kind];
-    const p = await visit(chrome, 'sample signer by itself', { clips: true });
+    const p = await visit(chrome, 'sample signer by itself', { clips: true, fast: true });
     const { page, check, phase } = p;
     await p.set({ mockSaid: [...said] });
     await page.click('#demo-go');
@@ -295,6 +333,7 @@ const scenarios = {
     await p.set({ mockReply: 'Yes.' });
     check('and the letter gets finished without another press', await p.view('done', 90_000), `${Math.round((Date.now() - at) / 1000)} s with one-second clips`);
     const letter = await page.textContent('#theirs');
+    check('visitors can be the office', letter.includes('reply here in one minute') && (await page.textContent('#their-page')).includes('Be the office') && /\/r\/[\w-]+$/.test(await page.getAttribute('#their-page', 'href')));
     check('with the right day on it', letter.includes('Tuesday at 2 pm') && !letter.includes('Thursday'));
     check("it does not replace a letter of the visitor's own", (await page.evaluate(() => localStorage.getItem('sign-here:1'))) === null);
     await end(p, 'e2e-sample');
@@ -347,9 +386,193 @@ const scenarios = {
     check('you may skip the signing', await phase('confirm') && (await p.cue()).includes('not seen all of it'), await p.cue());
     await p.press('Yes, that is what I mean'); await phase('locked');
     check('but then the letter does not say it was checked', (await page.textContent('#paper .stamp')) === 'I said yes');
-    const again = await page.evaluate(() => { document.querySelector('#paper .edit').focus(); return document.activeElement.textContent; });
-    await phase('ask'); await page.keyboard.press('Tab');
-    check('keyboard focus is never lost', await page.evaluate(() => document.activeElement !== document.body), again);
+    const from = await page.evaluate(() => { document.querySelector('#paper .edit').focus(); return document.activeElement.textContent; });
+    await phase('ask'); // the letter is drawn again
+    await page.keyboard.press('Shift+Tab');
+    check('keyboard focus is never lost', from === 'Change' && await page.evaluate(() => document.activeElement !== document.body));
+    await p.answer(); await p.press('Type it instead'); await phase('fix');
+    await page.fill('#fixer-text', 'Half a sent');
+    await page.click('#paper .blank >> nth=0 >> text=Change');
+    check('changing another line first does not lose what you typed', await phase('ask') && await (async () => { await p.press('Keep what I had'); await phase('locked'); await phase('ask'); await p.answer(); await p.press('Type it instead'); await phase('fix'); return (await page.inputValue('#fixer-text')) === 'Half a sent'; })());
+    await end(p);
+  },
+  async 'the name goes on last'() {
+    const p = await visit(chrome, 'the name goes on last', { fast: true });
+    const { page, check, phase } = p;
+    const name = () => page.evaluate(() => document.querySelector('#paper .name .answer').textContent);
+    await fillIn(p);
+    await p.view('work'); await phase('ask');
+    check('the name is not on the letter while it is written', (await name()) === '' && !(await page.textContent('#paper')).includes('Maya Ortiz'));
+    await p.answers();
+    check('then come the sentences they may want to add, all off', await phase('extras', 15_000) && (await page.locator('#extras input:checked').count()) === 0);
+    await page.route('**/api/letters', (r) => r.fulfill({ status: 429, json: { error: { code: 'daily_limit' } } }));
+    await page.click('#want-reply');
+    check('a reply link that fails says so', await page.waitForFunction(() => document.getElementById('reply-error').textContent.includes('works without it')).then(() => true, () => false) && !(await page.isChecked('#want-reply')));
+    await page.unroute('**/api/letters');
+    await page.check('#want-reply'); await page.check('#want-rights'); await page.check('#want-how');
+    check('what they add is on their own copy at once', await page.waitForFunction(() => { const t = document.getElementById('paper').textContent; return /reply here in one minute/.test(t) && /Disabilities Act/.test(t) && /I signed my answers in ASL/.test(t); }).then(() => true, () => false));
+    await page.screenshot({ path: 'work/e2e-extras.png' });
+    await p.set({ mockSigned: [], mockSign: 400 });
+    await p.press('Go on');
+    check('the avatar signs the sentences they did not write', await phase('rest') && await page.waitForFunction(() => document.querySelector('#paper .part.now')?.textContent.startsWith('I am Deaf')).then(() => true, () => false));
+    await page.screenshot({ path: 'work/e2e-rest.png' });
+    check('and then asks for the name', await phase('name', 25_000) && (await p.cue()) === 'Put your name on this letter?' && (await name()) === '' && (await page.textContent('#paper .name')).includes('Sign here'), await p.cue());
+    const signed = await page.evaluate(() => mockSigned.join(' '));
+    check('only those, and no web address', signed.startsWith('Hello Lakeside') && signed.includes('I signed my answers') && !signed.includes('http') && !signed.includes('biology'), signed.slice(0, 80));
+    await page.screenshot({ path: 'work/e2e-name.png' });
+    await p.signs('No.');
+    check('NO asks what to change', await phase('change', 5000) && (await name()) === '');
+    await p.press('Nothing. Go back'); await phase('name');
+    await p.signs('Yes.');
+    check('a signed YES puts it on', await phase('signed', 5000) && (await name()) === 'Maya Ortiz');
+    await page.screenshot({ path: 'work/e2e-signed.png' });
+    check('and the letter is ready', await p.view('done') && (await page.textContent('#done-lede')).startsWith('You watched all of it'));
+    await page.click('#more');
+    check('adding or removing a sentence takes the name off again', await phase('extras', 15_000) && (await name()) === '' && await page.isChecked('#want-how'));
+    await page.uncheck('#want-how'); await p.press('Go on');
+    check('nothing new to watch, so it asks for the name', await phase('name') && (await p.cue()) === 'Put your name on this letter?');
+    await p.press('Yes, put my name on it'); await p.view('done');
+    check('without the sentence they took out', !(await page.textContent('#theirs')).includes('I signed my answers'));
+    await end(p);
+  },
+  async 'what you signed'() {
+    const p = await visit(chrome, 'what you signed', { before: sooner({ 150000: 60_000 }) });
+    const { page, check, phase } = p;
+    await p.set({ mockSign: 1500 });
+    await fillIn(p); await phase('ask'); await p.sign(); await phase('check');
+    const mine = () => page.evaluate(() => { const v = document.getElementById('mine-clip'); return { shown: !v.hidden && document.getElementById('me').hidden, w: v.videoWidth, plays: !v.paused, flip: getComputedStyle(v).transform, name: document.getElementById('me-who').textContent }; });
+    await page.waitForFunction(() => document.getElementById('mine-clip').videoWidth > 0);
+    const seen = await mine();
+    check('their own signing runs beside the avatar', seen.shown && seen.w === 640 && seen.plays && seen.flip === 'none' && seen.name === 'What you signed', JSON.stringify(seen));
+    await page.click('#swap');
+    check('and can be made the large one', await page.evaluate(() => document.getElementById('stage').dataset.look === 'me'));
+    await phase('confirm');
+    await page.waitForTimeout(200);
+    await page.screenshot({ path: 'work/e2e-mine.png' });
+    check('it stays for the question', (await mine()).shown);
+    // NO, and then straight on with the new answer, before the app has said a word
+    const before = p.asked.length;
+    await p.signs('No.');
+    check('the camera is back when they sign a reply', await page.evaluate(() => document.getElementById('mine-clip').hidden && !document.getElementById('me').hidden && document.getElementById('me-who').textContent === 'You'));
+    await phase('listen', 5000); await p.move(true);
+    check('an answer that comes right after the NO is read', await phase('signing', 3000));
+    await page.waitForTimeout(500); await p.move(false);
+    await phase('check', 9000);
+    check('and it gets its second reading too', await page.waitForTimeout(600).then(() => p.asked.length === before + 1), `${p.asked.length - before} uploads`);
+    await end(p);
+  },
+  async 'camera while it opens'() {
+    const gate = () => {
+      const cams = (window.cams = []);
+      window.waiting = [];
+      navigator.mediaDevices.getUserMedia = async () => { await new Promise((r) => waiting.push(r)); const s = Object.assign(document.createElement('canvas'), { width: 640, height: 480 }).captureStream(5); cams.push(s); return s; };
+      window.letIn = () => { waiting.splice(0).forEach((r) => r()); return new Promise((r) => setTimeout(r, 400)); };
+      window.on = () => cams.filter((s) => s.getTracks()[0].readyState === 'live').length;
+    };
+    const p = await visit(chrome, 'camera while it opens', { before: gate, fast: true });
+    const { page, check, phase } = p;
+    await fillIn(p);
+    await page.click('button[value=camera]');
+    await page.evaluate(() => letIn());
+    check('pressing Start twice opens one camera', await p.view('work') && (await page.evaluate(() => [cams.length, on()].join())) === '1,1', await page.evaluate(() => [cams.length, on()].join()));
+    await page.reload(); await fillIn(p);
+    await page.click('button[value=type]'); await phase('fix', 15_000);
+    await page.fill('#fixer-text', 'My own words');
+    await page.evaluate(() => letIn());
+    check('choosing to type while it opens keeps the camera off', (await page.evaluate(() => on())) === 0 && (await p.now()) === 'fix' && (await page.inputValue('#fixer-text')) === 'My own words');
+    check('and out of the call', await page.evaluate(() => !mockCalls.some((c) => c.track)));
+    await page.reload(); await fillIn(p);
+    await page.click('.back');
+    await page.evaluate(() => letIn());
+    check('going back while it opens stays on the first page, camera off', (await page.evaluate(() => [document.body.dataset.view, on()].join())) === 'home,0');
+    await end(p);
+  },
+  async 'not waiting'() {
+    const free = {};
+    const hold = Object.fromEntries(['where', 'kind'].map((q) => [q, new Promise((r) => { free[q] = r; })]));
+    const p = await visit(chrome, 'not waiting', { second: { where: 'It is in room 240.', kind: 'I want an interpreter on video.' }, hold, fast: true, before: sooner({ 1700: 5000 }) });
+    const { page, check, phase } = p;
+    await fillIn(p); await phase('ask'); await p.answers();
+    await phase('extras', 15_000); await p.press('Go on'); await phase('rest'); await p.press('Skip watching');
+    check('waits for the second readings before the name', await phase('wait'), await p.cue());
+    free.where();
+    await page.waitForSelector('#paper .blank >> text=Look again');
+    await p.press('Do not wait');
+    check('not waiting still asks about a line that is open', await phase('choose') && (await page.textContent('#second')).includes('room 240'));
+    await page.waitForTimeout(600);
+    await page.click('#second .option >> nth=1 >> text=This one'); await p.yes();
+    check('then only the name is left', await phase('name', 15_000) && (await p.cue()).includes('not seen all'), await p.cue());
+    await p.press('Yes, put my name on it'); await phase('signed');
+    free.kind();
+    check('a reading that comes in after the name takes the name off, and asks', await phase('choose') && (await page.textContent('#second')).includes('on video.') && (await page.textContent('#paper .name .answer')) === '');
+    await page.waitForTimeout(600);
+    await page.click('#second .option >> nth=0 >> text=This one'); await p.yes();
+    check('the name needs a new yes', await phase('name', 15_000) && (await page.textContent('#paper .name .answer')) === '');
+    await p.press('Yes, put my name on it');
+    check('and then the letter is ready', await p.view('done') && (await page.textContent('#theirs')).includes('room 240') && (await page.textContent('#theirs')).includes('in person, not on video'));
+    await end(p);
+  },
+  async 'your own questions'() {
+    const p = await visit(chrome, 'your own questions', { fast: true });
+    const { page, check, phase } = p;
+    const start = () => page.click('button[value=type]');
+    await page.click('text=Use my own questions');
+    await page.fill('#own-text', Array.from({ length: 11 }, (_, i) => `${i + 1}. Question number ${i + 1}?`).join('\n'));
+    await page.fill('[name=name]', 'Maya Ortiz'); await page.check('#agree');
+    await start();
+    check('a form that is too long says what would be left out', (await page.textContent('#setup-error')).includes('Question number 9?; Question number 10?; Question number 11?') && (await page.evaluate(() => document.body.dataset.view)) === 'setup', await page.textContent('#setup-error'));
+    await start();
+    check('and goes on after a second press', await phase('fix', 15_000) && (await page.locator('#paper .blank').count()) === 9);
+    await page.fill('#fixer-text', 'My first answer'); await p.press('Check it in ASL'); await p.yes(); await phase('fix', 15_000);
+    await page.goto(`${base}/?dev=mock`);
+    await page.click('text=Continue my letter (7 left)');
+    await page.evaluate(() => { document.getElementById('own-text').value = 'Something from another day?'; }); // browsers put old words back into hidden boxes
+    await page.check('#agree'); await start();
+    check('a letter that goes on keeps its own questions and answers', await phase('fix', 15_000) && (await page.textContent('#paper')).includes('My first answer') && !(await page.textContent('#paper')).includes('another day'));
+    await end(p);
+  },
+  async 'watching twice'() {
+    const p = await visit(chrome, 'watching twice', { before: [saved(), sooner({ 25000: 1200 })], fast: true });
+    const { page, check } = p;
+    await page.click('text=Open my finished letter'); await p.view('done');
+    await page.click('#watch-letter');
+    await page.waitForFunction(() => globalThis.mockSigned?.length === 1 && !document.querySelector('.now') && mockCall.state === 'live');
+    await p.set({ mockSign: 700 });
+    await page.click('#watch-letter');
+    await page.waitForTimeout(2500);
+    check('watching the letter again is not cut off', await page.evaluate(() => mockCall.state === 'live' && Boolean(document.querySelector('#theirs .part.now'))));
+    await page.click('#done-stop');
+    await end(p);
+  },
+  async 'sample signer unreadable'() {
+    const second = { purpose: ' ' };
+    const p = await visit(chrome, 'sample signer unreadable', { clips: true, second, fast: true });
+    const { page, check, phase } = p;
+    await p.set({ mockSaid: ['', '', ''] });
+    await page.check('#demo-agree'); await page.click('#demo-go');
+    check('three misses are enough', await phase('paused', 40_000), await p.cue());
+    delete second.purpose;
+    await p.set({ mockSaid: [SAMPLE.purpose] });
+    await p.press('Continue');
+    check('Continue really tries again', await phase('signing', 5000) && await phase('check', 15_000), await p.cue());
+    await end(p);
+  },
+  async 'waiting room'() {
+    // Every real call waits a few seconds before it is let in, also when nobody else is there.
+    const p = await visit(chrome, 'waiting room', { peer: true, before: ['S.wait = 2500; window.said = new Set(); addEventListener("DOMContentLoaded", () => new MutationObserver(() => { said.add(document.getElementById("keys").textContent); said.add(document.getElementById("cue").textContent); said.add(document.getElementById("line-text").textContent); }).observe(document.body, { subtree: true, childList: true, characterData: true }))', saved()] });
+    const { page, check, phase } = p;
+    await page.click('text=Open my finished letter'); await p.view('done');
+    await page.click('#watch-letter');
+    check('the finished letter is signed after the wait', await page.waitForFunction(() => S.signed.length > 1, null, { timeout: 15_000 }).then(() => true, () => false), await page.textContent('#done-caption'));
+    await page.click('#done-stop');
+    await page.goto(base); await fillIn(p);
+    await page.evaluate(() => { S.said = ['I have a biology class at the college.']; });
+    await phase('ask'); await p.answer();
+    check('one Start, one call, and it goes live', await p.live() && (await page.evaluate(() => S.http.filter((h) => h[1] === '/api/call').length)) === 1);
+    const said = await page.evaluate(() => [...said].join(' | '));
+    check('a normal wait is never called busy or not connected', !/busy|not connected|In line/.test(said), said.slice(0, 200));
+    await page.evaluate(() => { S.wait = 60_000; S.place = 3; S.channel.close(); });
+    check('a real queue is', await page.waitForFunction(() => /In line: number 3/.test(document.getElementById('line-text').textContent) && /you are in line/.test(document.getElementById('keys').textContent), null, { timeout: 9000 }).then(() => true, () => false), await page.textContent('#keys'));
     await end(p);
   },
   async 'real call client'() {
@@ -392,14 +615,16 @@ const scenarios = {
   },
 };
 
-// Four at a time, each in its own browser window: quick, and light enough for a laptop.
+// Five at a time, each in its own browser window: quick, and light enough for a laptop.
 const only = process.argv[2];
 const list = Object.entries(scenarios).filter(([n]) => !only || n.includes(only));
 const start = Date.now();
-await Promise.all([0, 1, 2, 3].map(async () => {
+await Promise.all([0, 1, 2, 3, 4].map(async () => {
   for (let next = list.shift(); next; next = list.shift()) {
     const [n, run] = next;
+    const from = Date.now();
     await run().catch((e) => { bad++; console.log(`FAIL [${n}] stopped: ${e.message.split('\n').slice(0, 2).join(' ')}`); });
+    console.log(`--   [${n}] ${Math.round((Date.now() - from) / 1000)} s`);
   }
 }));
 await Promise.all([chrome.close(), safari?.close()]);

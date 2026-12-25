@@ -29,12 +29,12 @@
     <section class="view home" id="home" aria-labelledby="home-title">
       <div class="home-words">
         <h1 id="home-title">Before your name goes on English, see it in ASL.</h1>
-        <p class="lede">Sign Here asks each question in ASL. You sign the answer. It writes the English, signs it back to you, and waits for your yes.</p>
+        <p class="lede">Sign Here asks each question in ASL. You sign the answer. It writes the English, signs it back to you, and waits for your yes. Your name goes on last.</p>
         <div class="demo" id="demo" hidden>
           <label class="check"><input type="checkbox" id="demo-agree"> <span>I agree to Sign-Speak's <a href="https://www.sign-speak.com/legal/customer" target="_blank" rel="noopener">user agreement</a> and <a href="https://www.sign-speak.com/legal/privacy" target="_blank" rel="noopener">privacy policy</a>.</span></label>
           <button class="big flagged" id="demo-go" type="button">Watch a sample signer do it</button>
           <p class="error" id="demo-error" role="alert"></p>
-          <p class="tag">No camera needed. An AI avatar's signing goes to Sign-Speak, live, and a letter fills itself in. It takes about two minutes.</p>
+          <p class="tag">No camera needed. An AI avatar's signing goes to Sign-Speak, live, and a letter fills itself in. It takes a few minutes.</p>
         </div>
         <h2 class="pick-one">Or do your own</h2>
         <div class="cards" id="cards"></div>
@@ -54,7 +54,7 @@
         <div class="with-asl"><h2>Good to know</h2><div data-asl="limits"></div></div>
         <ul>
           <li><b>It does not replace an interpreter.</b> The first letter helps you ask for one.</li>
-          <li><b>You decide.</b> Your words are not rewritten, and nothing is sent for you.</li>
+          <li><b>You decide.</b> Nothing changes the English after you say yes, and nothing is sent for you.</li>
           <li><b>The signing is AI and can be wrong.</b> That is why you check every answer.</li>
           <li><b>Not for emergencies,</b> medical decisions, the police, courts or loans.</li>
         </ul>
@@ -108,9 +108,11 @@
           </div>
           <div class="pane me" id="pane-me">
             <video id="me" playsinline muted autoplay></video>
+            <video id="mine-clip" playsinline muted hidden aria-label="Your own signing, played again"></video>
             <svg class="frame-guide" viewBox="0 0 400 300" aria-hidden="true"><path d="M200 34c28 0 46 22 46 52s-18 56-46 56-46-26-46-56 18-52 46-52Z"/><path d="M60 300c0-74 48-128 108-136 10 10 20 14 32 14s22-4 32-14c60 8 108 62 108 136"/></svg>
             <span class="who" id="me-who">You</span>
           </div>
+          <button class="swap" id="swap" type="button" hidden aria-label="Swap the two videos"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4L3 8l4 4M3 8h13M17 20l4-4-4-4M21 16H8"/></svg></button>
         </div>
 
         <div class="say" role="status" aria-atomic="true">
@@ -120,6 +122,12 @@
         <p class="script" id="script" hidden></p>
         <div class="chips" id="chips"></div>
         <div class="second" id="second" hidden></div>
+        <div class="extras" id="extras" hidden>
+          <label class="check" id="reply-row"><input type="checkbox" id="want-reply"> <span><b>Add a reply link.</b> They answer in writing on a short form, and you see the answer here in ASL. The link works for 30 days. Until then, this site keeps your name, the subject and their answer.</span></label>
+          <label class="check" id="rights-row"><input type="checkbox" id="want-rights"> <span><b>Mention my rights (US).</b> Adds two sentences about the ADA, with a link to ada.gov.</span></label>
+          <label class="check" id="how-row"><input type="checkbox" id="want-how"> <span><b>Say how I wrote it.</b> Adds: “<span id="how-text"></span>”</span></label>
+          <p class="error" id="reply-error" role="alert"></p>
+        </div>
         <div class="fixer" id="fixer" hidden>
           <label class="field"><span id="fixer-label">Type or fix the words</span><textarea id="fixer-text" rows="3" maxlength="600"></textarea></label>
         </div>
@@ -151,10 +159,9 @@
             <button class="big go" id="copy" type="button">Copy the letter</button>
             <a class="big" id="mail" href="#">Open in my email</a>
             <button class="big" id="print" type="button">Print</button>
+            <a class="big" id="their-page" target="_blank" rel="noopener" hidden></a>
           </div>
-          <label class="check" id="reply-row"><input type="checkbox" id="want-reply"> <span><b>Add a reply link.</b> They answer in writing on a short form, and you see the answer here in ASL. The link works for 30 days.</span></label>
-          <p class="error" id="reply-error" role="alert"></p>
-          <label class="check" id="rights-row"><input type="checkbox" id="want-rights"> <span><b>Mention my rights (US).</b> Adds two sentences about the ADA, with a link to ada.gov.</span></label>
+          <button class="linkish" id="more" type="button">Add or remove a sentence</button>
           <div class="mine" id="mine"></div>
           <button class="linkish" id="again" type="button">Start another letter</button>
           <div class="erase" id="erase" hidden>

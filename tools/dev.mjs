@@ -35,13 +35,13 @@ async function asset(pathname, range) {
   } catch { return new Response('Not found', { status: 404 }); }
 }
 
-const vars = { SIGN_SPEAK_API_KEY: key, CALLS_PER_VISITOR: '500', CALLS_PER_DAY: '500', CALL_MINUTES: '10', CALL_MINUTES_PER_DAY: '600', READS_PER_VISITOR: '500', READS_PER_DAY: '500' };
+const vars = { SIGN_SPEAK_API_KEY: key, CALLS_PER_VISITOR: '500', CALLS_PER_DAY: '500', CALL_MINUTES: '10', CALL_MINUTES_PER_DAY: '600', CALL_MINUTES_PER_VISITOR: '600', READS_PER_VISITOR: '500', READS_PER_DAY: '500' };
 const local = localDesk(Desk, vars);
 const env = {
   ...vars, DESK: local.namespace,
   ASSETS: { fetch: (r) => asset(new URL(r instanceof Request ? r.url : r).pathname, r instanceof Request ? r.headers.get('range') : null) },
 };
-setInterval(() => { if (local.alarm && Date.now() >= local.alarm) { local.alarm = null; local.desk.alarm(); } }, 5000);
+setInterval(() => { if (local.alarm && Date.now() >= local.alarm) local.ring(); }, 5000);
 const port = Number(process.env.PORT ?? 5210);
 http.createServer(async (req, res) => {
   const chunks = [];

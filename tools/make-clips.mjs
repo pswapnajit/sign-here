@@ -20,18 +20,29 @@ export const SAMPLE_ANSWERS = {
   'interpreter-more': 'Please book the same interpreter every week.',
   yes: 'Yes.',
   no: 'No.',
+  one: 'One.',
+  two: 'Two.',
 };
 /** The page itself, in ASL. Short sentences, because the avatar signs one at a time. */
 const UI = {
-  intro: 'This is Sign Here. I help you write a letter in English. I ask you a question in ASL. You sign your answer. I write it in English, and then I sign the English back to you. Nothing goes on the letter until you say yes. You can ask for an interpreter, ask your landlord for a repair, or use your own questions.',
-  limits: 'This does not replace an interpreter. The first letter helps you ask for one. You decide. I do not change your words, and I do not send anything for you. The signing is AI and it can be wrong, so check every answer. Do not use this for an emergency, medical decisions, the police, court or loans.',
+  intro: 'This is Sign Here. I help you write a letter in English. I ask you a question in ASL. You sign your answer. I write it in English, and then I sign the English back to you. No answer goes on the letter until you say yes. Your name goes on last. You can ask for an interpreter, ask your landlord for a repair, or use your own questions.',
+  limits: 'This does not replace an interpreter. The first letter helps you ask for one. You decide. Nothing changes the English after you say yes, and I do not send anything for you. The signing is AI and it can be wrong, so check every answer. Do not use this for an emergency, medical decisions, the police, court or loans.',
   setup: 'First, please type some names. Names are safer to type. You will sign the rest.',
   consent: 'Your video and your words go to a company named Sign-Speak. Their AI reads ASL and signs ASL. They can keep both and use them to improve their AI. A copy of your video passes through our server. We do not save it. Make sure nobody else is in the video. If you agree, check the box.',
   unread: 'I could not read that. That is my mistake, not yours. Please sign it again, or type it.',
-  two: 'I read your answer in two ways. Watch both, and pick the one you meant.',
+  two: 'I read your answer in two ways. Watch one, then two. Then sign which one you meant. If both are wrong, sign neither.',
   when: 'I do not see a day or a time. Is that right?',
   confirm: 'Is this what you mean? Sign yes or no, or press a button.',
   done: 'Your letter is ready. You can copy it, email it or print it. You can also watch the whole letter in ASL.',
+  extras: 'Your answers are on the letter. Do you want to add anything else? You can add a link, so they can answer you. You can mention your rights. You can say that you wrote this in ASL. Check the boxes you want, and then press Go on.',
+  rest: 'Now I will sign the sentences that were on the form. You did not write them, so please watch.',
+  name: 'Do you want to put your name on this letter? Sign yes or no, or press a button.',
+  change: 'What do you want to change? Press that line.',
+  refused: 'I cannot help with that here. Please ask a person or an interpreter. If you need help now, contact emergency services. You can also change your answer.',
+  paused: 'I paused. The camera is off. Press Continue when you are ready.',
+  busy: 'The live line is not ready. You can still sign. Press Start, sign your answer, and then press I am done. I will read the recording.',
+  offline: 'The live line is not connected, so I cannot sign your answer now. You can wait and press Watch again, or you can read the English.',
+  answered: 'They answered your letter. Press the button to see the answer in ASL.',
 };
 
 const wanted = [

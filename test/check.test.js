@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { facts, missing, reply, compare } from '../public/lib/check.js';
+import { facts, missing, reply, choice, compare } from '../public/lib/check.js';
 
 const kinds = (t) => facts(t).map((f) => `${f.kind}:${f.text}`);
 
@@ -34,6 +34,13 @@ test('yes, no and again, but only from short replies', () => {
   for (const t of ['No.', 'No, wrong.', "That's not right.", 'Wrong.', 'Not what I meant.']) assert.equal(reply(t), 'no', t);
   for (const t of ['Again.', 'Sign it again.', 'Please repeat.']) assert.equal(reply(t), 'again', t);
   for (const t of ['', 'I have a class on Monday.', 'Yes I have a meeting with my manager about the yearly review.']) assert.equal(reply(t), null, t);
+});
+
+test('one, two or neither, and nothing else', () => {
+  for (const t of ['One.', '1', 'First.', 'The first one.', 'Number one.', 'I meant the first one.']) assert.equal(choice(t), 'one', t);
+  for (const t of ['Two.', '2', 'Second.', 'The second one.', 'Number 2.', "It's the second one."]) assert.equal(choice(t), 'two', t);
+  for (const t of ['No.', 'Neither.', 'Neither one.', 'None.', 'Both wrong.']) assert.equal(choice(t), 'neither', t);
+  for (const t of ['', 'Yes.', 'Both.', 'One or two.', 'I have two classes.', 'One moment.', 'At one.', 'Twelve.']) assert.equal(choice(t), null, t);
 });
 
 test('two readings agree when the meaning and the details match', () => {

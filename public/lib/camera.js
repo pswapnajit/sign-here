@@ -107,16 +107,19 @@ const OVERLAP_MS = 2_500;
 export class Tape {
   /** @type {Clip[]} */ #clips = [];
   #timer = 0;
+  #rolled = false;
 
-  constructor(/** @type {MediaStream} */ stream) {
+  /** `quiet` says that nobody was signing when this began, so it cannot miss the first sign. */
+  constructor(/** @type {MediaStream} */ stream, quiet = false) {
     this.stream = stream;
+    this.quiet = quiet;
     this.#roll();
   }
 
   #roll() {
     this.#clips.push(new Clip(this.stream));
     this.#timer = window.setTimeout(() => {
-      while (this.#clips.length > 1) this.#drop(this.#clips.shift());
+      while (this.#clips.length > 1) { this.#drop(this.#clips.shift()); this.#rolled = true; }
       this.#timer = window.setTimeout(() => this.#roll(), ROLL_MS);
     }, OVERLAP_MS);
   }
@@ -126,13 +129,16 @@ export class Tape {
   /** Signing began at this moment. Keeps the recording that already covers it. */
   hold(/** @type {number} */ began) {
     clearTimeout(this.#timer);
+    this.held = true;
     const covers = this.#clips.filter((c) => c.at <= began).pop() ?? this.#clips[0];
     for (const c of this.#clips) if (c !== covers) this.#drop(c);
     this.#clips = covers ? [covers] : [];
     this.from = covers ? Math.max(0, (began - covers.at) / 1000) : 0;
-    this.whole = Boolean(covers && covers.at <= began);
+    this.whole = Boolean(covers && (covers.at <= began || (this.quiet && !this.#rolled)));
   }
 
+  /** True once this belongs to one try at an answer. */
+  held = false;
   /** Seconds into the clip where the signing begins. */
   from = 0;
   /** False if the signing began before the recording did. */

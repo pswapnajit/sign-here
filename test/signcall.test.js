@@ -151,6 +151,69 @@ test('a result we gave up on is not taken for the next answer', async () => {
   assert.deepEqual(finals(), [['answer:1', ''], ['reply:2', 'No.']]);
 });
 
+test('one result that never comes costs one more, not every later one', async () => {
+  const { call, ch, seen } = await live();
+  mock.timers.enable({ apis: ['setTimeout'] });
+  call.read('reply:0');
+  call.stop();
+  mock.timers.tick(12_001); // given up, and it never comes
+  for (let i = 1; i <= 3; i++) {
+    call.read(`reply:${i}`);
+    call.stop();
+    ch.server({ type: 'slr.transcript.done', item_id: `i${i}`, text: 'Yes.' });
+    mock.timers.tick(12_001);
+  }
+  mock.timers.reset();
+  assert.deepEqual(seen.filter(([n]) => n === 'final').map(([, f]) => f.text), ['', '', 'Yes.', 'Yes.']);
+});
+
+test('a slow YES never becomes the answer when the next reply was NO', async () => {
+  const { call, ch, seen } = await live();
+  mock.timers.enable({ apis: ['setTimeout'] });
+  call.read('reply:1');
+  call.stop();
+  mock.timers.tick(12_001);
+  call.read('reply:2');
+  call.stop();
+  ch.server({ type: 'slr.transcript.done', item_id: 'slow', text: 'Yes.' });
+  assert.deepEqual(seen.filter(([n]) => n === 'final').map(([, f]) => [f.tag, f.text]), [['reply:1', '']]);
+  ch.server({ type: 'slr.transcript.done', item_id: 'b', text: 'No.' });
+  assert.deepEqual(seen.at(-1)[1].text, 'No.');
+  mock.timers.reset();
+});
+
+test('a result that names our request is ours, whatever is overdue', async () => {
+  const { call, ch, seen } = await live();
+  mock.timers.enable({ apis: ['setTimeout'] });
+  call.read('reply:1');
+  call.stop();
+  mock.timers.tick(12_001);
+  mock.timers.reset();
+  call.read('reply:2');
+  call.stop();
+  const end = ch.sent.at(-1).event_id;
+  ch.server({ type: 'slr.transcript.done', client_event_id: 'an older one', item_id: 'a', text: 'Yes.' });
+  ch.server({ type: 'slr.transcript.done', client_event_id: end, item_id: 'b', text: 'No.' });
+  assert.deepEqual(seen.filter(([n]) => n === 'final').map(([, f]) => [f.tag, f.text]), [['reply:1', ''], ['reply:2', 'No.']]);
+});
+
+test('an error about a reading ends that reading at once', async () => {
+  const { call, ch, seen } = await live();
+  call.read('answer:1');
+  call.stop();
+  ch.server({ type: 'error', fatal: false, client_event_id: ch.sent.at(-1).event_id, error: { code: 'internal' } });
+  assert.deepEqual([seen.at(-1)[0], seen.at(-1)[1].tag, seen.at(-1)[1].text], ['final', 'answer:1', ''], 'the recording can be read instead');
+
+  call.read('answer:2');
+  ch.server({ type: 'error', fatal: false, client_event_id: ch.sent.at(-1).event_id, error: { code: 'overloaded' } });
+  assert.deepEqual(seen.at(-1), ['problem', { code: 'overloaded' }]);
+  assert.equal(call.reading, false);
+
+  call.read('answer:3');
+  ch.server({ type: 'error', fatal: false, client_event_id: 'something else', error: { code: 'invalid_event' } });
+  assert.equal(call.reading, true, 'an error about something else changes nothing');
+});
+
 test('if Sign-Speak refuses to look back that far, it reads from now on', async () => {
   const { call, ch, seen, types } = await live();
   call.read('answer:1', 60);

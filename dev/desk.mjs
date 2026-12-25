@@ -10,7 +10,9 @@ export function localDesk(Desk, env) {
     const rows = db.prepare(query).all(...values);
     return { toArray: () => rows.map((r) => ({ ...r })) };
   };
-  local.desk = new Desk({ storage: { sql: { exec }, setAlarm: async (at) => { local.alarm = at; } } }, env);
+  local.desk = new Desk({ storage: { sql: { exec }, setAlarm: async (at) => { local.alarm = at; }, getAlarm: async () => local.alarm } }, env);
+  /** What Cloudflare does when the time has come. */
+  local.ring = () => { local.alarm = null; return local.desk.alarm(); };
   local.namespace = { idFromName: (name) => name, get: () => ({ fetch: (url, init) => local.desk.fetch(new Request(url, init)) }) };
   return local;
 }

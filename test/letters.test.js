@@ -41,7 +41,7 @@ test('tidy only touches the edges', () => {
 test('pasted lines become questions', () => {
   const { questions, refused, dropped } = questionsFrom('1. Reason for absence: ______\n2) When will your child return?\n\n- Teacher name');
   assert.equal(refused, null);
-  assert.equal(dropped, 0);
+  assert.deepEqual(dropped, []);
   assert.deepEqual(questions.map((q) => q.label), ['Reason for absence', 'When will your child return', 'Teacher name']);
   assert.equal(questions[0].ask, 'Please tell me: reason for absence.');
   assert.equal(questions[1].ask, 'When will your child return?');
@@ -49,8 +49,22 @@ test('pasted lines become questions', () => {
   assert.equal(customLetter(questions).questions.length, 3);
 });
 
-test('long lists are cut at eight and say so', () => {
-  assert.equal(questionsFrom(Array.from({ length: 11 }, (_, i) => `Question ${i}?`).join('\n')).dropped, 3);
+test('long lists are cut at eight, and name what is left out', () => {
+  const { questions, dropped } = questionsFrom(Array.from({ length: 11 }, (_, i) => `Question ${i + 1}?`).join('\n'));
+  assert.equal(questions.length, 8);
+  assert.deepEqual(dropped, ['Question 9?', 'Question 10?', 'Question 11?']);
+  assert.deepEqual(customLetter(questions, dropped).dropped, dropped);
+});
+
+test('the name is a line of its own, and nothing comes after it', () => {
+  const lines = compose(interpreter, typed, answers, { rights: true, replyUrl: 'https://example.test/r/1', how: 'I checked my answers in ASL before sending this letter.' });
+  assert.deepEqual(lines.slice(-2).map((l) => [l.kind, l.text]), [['fixed', 'Thank you,'], ['name', 'Maya Ortiz']]);
+  assert.ok(plainText(lines).endsWith('I checked my answers in ASL before sending this letter.\n\nThank you,\nMaya Ortiz'));
+});
+
+test('a sentence that nobody asked for is not on the letter', () => {
+  const seen = Object.fromEntries(Object.entries(answers).map(([k, a]) => [k, { ...a, locked: true, seen: true, how: 'signed' }]));
+  assert.ok(!plainText(compose(interpreter, typed, seen)).includes('checked'));
 });
 
 test('topics that need a person are refused', () => {
@@ -68,7 +82,7 @@ test('question ids are unique inside each letter', () => {
   for (const l of LETTERS) assert.equal(new Set(l.questions.map((q) => q.id)).size, l.questions.length);
 });
 
-test('the last line only claims what happened', () => {
+test('the sentence about ASL only claims what happened', () => {
   const signed = { how: 'signed', seen: true };
   assert.match(madeWith([signed, signed]) ?? '', /I signed my answers in ASL and checked them/);
   assert.match(madeWith([signed, { how: 'typed', seen: true }]) ?? '', /^I checked my answers in ASL/);
@@ -86,10 +100,12 @@ test('an answer may mention a hospital or a court, but not an emergency, the pol
 
 test('the avatar can sign the whole letter, and never has to spell a web address', () => {
   const seen = Object.fromEntries(Object.entries(answers).map(([k, a]) => [k, { ...a, locked: true, seen: true, how: 'signed' }]));
-  const lines = compose(interpreter, typed, seen, { rights: true });
+  const lines = compose(interpreter, typed, seen, { rights: true, replyUrl: 'https://sign.test/r/1dqjNpW3AGJb' });
   const signed = toSign(lines);
   assert.equal(signed.length, lines.length);
   assert.equal(signed[0], 'Hello Lakeside Community College.');
   assert.ok(signed.includes('When. It is every Tuesday at 2 pm.'));
+  assert.ok(signed.includes('You can reply here in one minute.'));
+  assert.deepEqual(signed.slice(-2), ['Thank you.', 'Maya Ortiz.']);
   for (const s of signed) { assert.match(s, /[.!?]$/, s); assert.ok(!/https?:|\n/.test(s), s); }
 });
