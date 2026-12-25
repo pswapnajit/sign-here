@@ -27,7 +27,7 @@ test('a pasted line is asked in full, and its label ends with a whole word', () 
 });
 
 test('a whole paragraph is not a question', () => {
-  const ask = 'Does your child need more help at school? '.repeat(7).trim();
+  const ask = `Does your child need more help at school, ${'or with the work that has to be done at home, '.repeat(4)}or not?`;
   assert.deepEqual(questionsFrom(`${ask}\nTeacher name`).long, [ask]);
   const says = 'We want to know more about your child. '.repeat(7).trim();
   assert.deepEqual([questionsFrom(`${says}\nTeacher name`).long, questionsFrom(`${says}\nTeacher name`).orders], [[], [says]]);
@@ -128,7 +128,7 @@ Do not use this form for emergencies. Call 555-0142.`);
   assert.deepEqual(repair.orders, ['Maintenance Request', 'Do not use this form for emergencies. Call 555-0142.']);
 });
 
-/** Sixteen forms, pasted from pages, papers, emails and phones. Somebody wrote them who had not seen the reader, and marked what each one asks. */
+/** Thirty forms, as people paste them from pages, papers, emails and phones. They were written by reviewers who had not seen the reader. */
 test('whole forms become the questions that are on them, and nothing else', () => {
   for (const { name, text, asks, more } of JSON.parse(readFileSync(new URL('./forms.json', import.meta.url), 'utf8'))) {
     const { questions, dropped, refused } = questionsFrom(text.join('\n'));
@@ -144,6 +144,23 @@ test('answers to choose from, in one row', () => {
   assert.equal(ask('Highest grade completed: 9 10 11 12'), 'Highest grade completed. Choose a number from 9 to 12.');
   assert.equal(ask('Employer | Job title | From | To | Reason for leaving'), 'Please tell me: employer, job title, from, to, reason for leaving.');
   assert.equal(ask('Unit A. Rent amount'), 'Please tell me: Unit A. Rent amount.');
+});
+
+test('several questions in one line', () => {
+  const ask = (/** @type {string} */ line) => questionsFrom(line).questions.map((q) => q.ask);
+  assert.deepEqual(ask('Do you have a car? Can you drive?'), ['Do you have a car?', 'Can you drive?']);
+  assert.deepEqual(ask('1. What is your name? 2. How old are you?'), ['What is your name?', 'How old are you?']);
+  assert.deepEqual(ask('Have you been here before? If so, when? Who helped you?'), ['Have you been here before? If so, when?', 'Who helped you?']);
+  for (const one of ['Do you need help? Please explain.', 'Is it OK to call? When?', 'Will you come? Please tell us by May 3.', 'Who can help? My sister can.']) assert.deepEqual(ask(one), [one]);
+  assert.deepEqual([ask('Any questions? Call us.'), ask('Any questions for us?')], [[], ['Any questions for us?']]);
+  assert.deepEqual(ask('ARE YOU ALLOWED TO WORK IN THE US?'), ['Are you allowed to work in the US?']);
+  assert.deepEqual(ask('HOW DID YOU HEAR ABOUT US?'), ['How did you hear about us?']);
+});
+
+test('only some questions need a day or a time', () => {
+  const needs = (/** @type {string} */ line) => Boolean(questionsFrom(line).questions[0]?.needs);
+  for (const line of ['When can you start?', 'What day works best?', 'Which week do you want?', 'Date of birth', 'First day of absence', 'Class time', 'Best time to call']) assert.equal(needs(line), true, line);
+  for (const line of ['What do you like to do in your free time?', 'What could we do better next time?', 'Tell us about a time you helped somebody', 'Who picks up your child at the end of the day?', 'Is this your first time?', 'Day phone', 'What do you want? Books / Story time / Other']) assert.equal(needs(line), false, line);
 });
 
 test('odd or very long text is read in a moment', () => {

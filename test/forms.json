@@ -512,5 +512,375 @@
    "Is the vehicle registered in your name?"
   ],
   "more": []
+ },
+ {
+  "name": "camp-pdf",
+  "text": [
+   "Pine Hollow Summer Camp",
+   "Camper Information Form 2027",
+   "Page 1 of 2",
+   "Please tell us what your child likes to do in their free",
+   "time at home.",
+   "Has your child ever slept away from home before? If so, for",
+   "how many nights?",
+   "Which week would you like your child to attend? Weeks run from",
+   "Monday to Friday and start on June 14.",
+   "What should our counselors do if your child feels",
+   "homesick?",
+   "Who is allowed to pick up your child at the end of the",
+   "day?",
+   "Return this form to the camp office by May 1."
+  ],
+  "asks": [
+   "Please tell us what your child likes to do in their free time at home.",
+   "Has your child ever slept away from home before? If so, for how many nights?",
+   "Which week would you like your child to attend? Weeks run from Monday to Friday and start on June 14. [when]",
+   "What should our counselors do if your child feels homesick?",
+   "Who is allowed to pick up your child at the end of the day?"
+  ],
+  "more": []
+ },
+ {
+  "name": "housing-word-table",
+  "text": [
+   "Tenant Transfer Request\t\t",
+   "Current apartment number\t\t",
+   "Number of people in household\t\t",
+   "Reason for transfer\t\t",
+   "Preferred move date\t\t",
+   "Do you have pets?\tYes / No\t",
+   "Do you need a ground floor unit?\tYes / No\tIf yes, explain:",
+   "Office use only\tReceived by:\tDate:"
+  ],
+  "asks": [
+   "Please tell me: current apartment number.",
+   "Please tell me: number of people in household.",
+   "Please tell me: reason for transfer.",
+   "Please tell me: preferred move date. [when]",
+   "Do you have pets?",
+   "Do you need a ground floor unit? If yes, explain."
+  ],
+  "more": []
+ },
+ {
+  "name": "volunteer-web",
+  "text": [
+   "Home > Get Involved > Volunteer",
+   "Volunteer Sign-Up",
+   "Fields marked with * are required",
+   "First name *",
+   "e.g. Maria",
+   "Email *",
+   "you@example.com",
+   "Why do you want to volunteer with us? *",
+   "Tell us in a few sentences...",
+   "0/500 characters",
+   "Which days are you available? *",
+   "Select all that apply",
+   "What skills can you bring to the team?",
+   "e.g. cooking, driving, gardening",
+   "How did you hear about us?",
+   "-- Please select --",
+   "Upload resume (optional)",
+   "Choose File  No file chosen",
+   "Submit",
+   "Cancel",
+   "Privacy Policy | Terms of Use"
+  ],
+  "asks": [
+   "Please tell me: first name.",
+   "Please tell me: email.",
+   "Why do you want to volunteer with us?",
+   "Which days are you available? [when]",
+   "What skills can you bring to the team?",
+   "How did you hear about us?"
+  ],
+  "more": []
+ },
+ {
+  "name": "event-google",
+  "text": [
+   "Neighborhood Block Party RSVP",
+   "Saturday, August 14 at Maple Park. Come hungry!",
+   "* Indicates required question",
+   "Will you be coming? *",
+   "Yes",
+   "No",
+   "Maybe",
+   "How many people are you bringing? *",
+   "Your answer",
+   "What dish will you bring? *",
+   "Option 1",
+   "Salad",
+   "Dessert",
+   "Other:",
+   "Do you have any food allergies we should know about?",
+   "Your answer",
+   "Can you help set up or clean up?",
+   "Set up",
+   "Clean up",
+   "Neither",
+   "Submit",
+   "Clear form",
+   "Never submit passwords through Google Forms.",
+   "This content is neither created nor endorsed by Google."
+  ],
+  "asks": [
+   "Will you be coming?",
+   "How many people are you bringing?",
+   "What dish will you bring? Salad, Dessert or Other?",
+   "Do you have any food allergies we should know about?",
+   "Can you help set up or clean up?"
+  ],
+  "more": []
+ },
+ {
+  "name": "repair-email",
+  "text": [
+   "Hi Dana,",
+   "",
+   "Thanks for reaching out about the dishwasher. Before I can send someone out, I need a few things from you:",
+   "",
+   "1. What is the make and model of the dishwasher?",
+   "2. When did the problem start?",
+   "3. Describe the noise it makes, and whether it leaks.",
+   "4. Is there someone home on weekdays between 9 and 5?",
+   "5. Any gate code or parking instructions for the technician",
+   "",
+   "Just reply to this email. How are things otherwise? Hope the new place is treating you well!",
+   "",
+   "Best,",
+   "Rob",
+   "Lakeside Appliance Repair",
+   "(555) 010-0143"
+  ],
+  "asks": [
+   "What is the make and model of the dishwasher?",
+   "When did the problem start? [when]",
+   "Describe the noise it makes, and whether it leaks.",
+   "Is there someone home on weekdays between 9 and 5?",
+   "Please tell me: any gate code or parking instructions for the technician.",
+   "How are things otherwise?"
+  ],
+  "more": []
+ },
+ {
+  "name": "pet-phone",
+  "text": [
+   "hey its Jo from Happy Tails 🐶 so excited to watch Biscuit next week!! quick qs - what time are u dropping him off? does he get along w other dogs, and what does he eat + how often? also whats his favorite toy lol. oh and can u send me a number to call if smth comes up. thx!!"
+  ],
+  "asks": [
+   "What time are you dropping him off? [when]",
+   "Does he get along with other dogs, and what does he eat and how often?",
+   "What's his favorite toy lol?",
+   "Can you send me a number to call if something comes up?"
+  ],
+  "more": []
+ },
+ {
+  "name": "buspass-caps",
+  "text": [
+   "CITY TRANSIT AUTHORITY",
+   "REDUCED FARE BUS PASS APPLICATION",
+   "PLEASE PRINT CLEARLY IN BLACK INK",
+   "FULL NAME: ______________________",
+   "DATE OF BIRTH: ____/____/______",
+   "WHICH BUS ROUTES DO YOU USE MOST OFTEN?",
+   "HOW MANY DAYS A WEEK DO YOU RIDE THE BUS?",
+   "WHY ARE YOU APPLYING FOR A REDUCED FARE?",
+   "HAVE YOU HAD A BUS PASS WITH US BEFORE? [ ] YES [ ] NO",
+   "SIGNATURE: ______________ DATE: __________",
+   "DO NOT WRITE BELOW THIS LINE"
+  ],
+  "asks": [
+   "Please tell me: full name.",
+   "Please tell me: date of birth. [when]",
+   "Which bus routes do you use most often?",
+   "How many days a week do you ride the bus?",
+   "Why are you applying for a reduced fare?",
+   "Have you had a bus pass with us before?"
+  ],
+  "more": []
+ },
+ {
+  "name": "address-dots",
+  "text": [
+   "Change of Address Notice",
+   "Member name ..............................................",
+   "Old address ..............................................",
+   "..........................................................",
+   "New address ..............................................",
+   "..........................................................",
+   "Date you are moving ......................................",
+   "Phone number (daytime) ...................................",
+   "Should we forward your magazine to the new address? ......",
+   "Anything else we should know ............................."
+  ],
+  "asks": [
+   "Please tell me: member name.",
+   "Please tell me: old address.",
+   "Please tell me: new address.",
+   "Please tell me: date you are moving. [when]",
+   "Please tell me: phone number (daytime).",
+   "Should we forward your magazine to the new address?",
+   "Please tell me: anything else we should know."
+  ],
+  "more": []
+ },
+ {
+  "name": "library-checkbox",
+  "text": [
+   "Riverside Public Library",
+   "Help Us Plan Our Programs",
+   "How often do you visit the library?",
+   "☐ Every week",
+   "☐ Once a month",
+   "☐ A few times a year",
+   "What do you come to the library for? (check all that apply)",
+   "☐ Books",
+   "☐ Computers",
+   "☐ Children's story time",
+   "☐ Other: ____________",
+   "What time of day works best for you?",
+   "☐ Morning ☐ Afternoon ☐ Evening",
+   "What new program would you like to see?",
+   "______________________________________",
+   "Would you need an interpreter at our events?",
+   "☐ Yes ☐ No",
+   "Thank you for your time!"
+  ],
+  "asks": [
+   "How often do you visit the library? Every week, Once a month or A few times a year?",
+   "What do you come to the library for? Books, Computers, Children's story time or Other?",
+   "What time of day works best for you? Morning, Afternoon or Evening? [when]",
+   "What new program would you like to see?",
+   "Would you need an interpreter at our events?"
+  ],
+  "more": []
+ },
+ {
+  "name": "visit-ratings",
+  "text": [
+   "How was your visit to the Harbor Museum?",
+   "Please rate each item from 1 (poor) to 5 (excellent)",
+   "Friendliness of staff    1  2  3  4  5",
+   "Cleanliness of the building    1  2  3  4  5",
+   "Ease of finding your way    1  2  3  4  5",
+   "How likely are you to recommend us to a friend?",
+   "Not at all likely 0 1 2 3 4 5 6 7 8 9 10 Extremely likely",
+   "What was the best part of your visit?",
+   "What could we do better next time?"
+  ],
+  "asks": [
+   "How was your visit to the Harbor Museum?",
+   "Friendliness of staff. Choose a number from 1 to 5. 1 is poor. 5 is excellent.",
+   "Cleanliness of the building. Choose a number from 1 to 5. 1 is poor. 5 is excellent.",
+   "Ease of finding your way. Choose a number from 1 to 5. 1 is poor. 5 is excellent.",
+   "How likely are you to recommend us to a friend? Choose a number from 0 to 10. 0 is not at all likely. 10 is extremely likely.",
+   "What was the best part of your visit?",
+   "What could we do better next time?"
+  ],
+  "more": []
+ },
+ {
+  "name": "job-two-columns",
+  "text": [
+   "Greenway Market - Job Application",
+   "First name: ____________        Last name: ____________",
+   "Position wanted: ____________   Date you can start: ____________",
+   "Are you over 18?  Yes  No       Can you lift 40 pounds?  Yes  No",
+   "Last employer: ____________     Reason for leaving: ____________",
+   "Tell us about a time you helped a customer.",
+   "Equal opportunity employer"
+  ],
+  "asks": [
+   "Please tell me: first name.",
+   "Please tell me: last name.",
+   "Please tell me: position wanted.",
+   "Please tell me: date you can start. [when]",
+   "Are you over 18?",
+   "Can you lift 40 pounds?",
+   "Please tell me: last employer.",
+   "Please tell me: reason for leaving."
+  ],
+  "more": [
+   "Tell us about a time you helped a customer"
+  ]
+ },
+ {
+  "name": "ptm-short",
+  "text": [
+   "Parent-teacher meeting",
+   "Best day and time for you?",
+   "Topics you want to discuss?"
+  ],
+  "asks": [
+   "Best day and time for you? [when]",
+   "Topics you want to discuss?"
+  ],
+  "more": []
+ },
+ {
+  "name": "sports-instructions",
+  "text": [
+   "Eastside Soccer Club Registration",
+   "",
+   "Section A: About the player",
+   "Complete one form per player. Siblings need their own form.",
+   "What position does your child like to play?",
+   "How long has your child played soccer?",
+   "",
+   "Section B: Uniform",
+   "Shirts run small, so order one size up.",
+   "Shirt size",
+   "Preferred shirt number (we cannot promise you will get it)",
+   "",
+   "Section C: Parents",
+   "We rely on parents to run the club. Every family helps at least twice a season.",
+   "Are you able to coach, drive or bring snacks?",
+   "Please list any dates when your child cannot play.",
+   "Bring this form with a photo to the first practice on March 3."
+  ],
+  "asks": [
+   "What position does your child like to play?",
+   "How long has your child played soccer?",
+   "Please tell me: shirt size.",
+   "Please tell me: preferred shirt number (we cannot promise you will get it).",
+   "Are you able to coach, drive or bring snacks?",
+   "Please list any dates when your child cannot play. [when]"
+  ],
+  "more": []
+ },
+ {
+  "name": "school-letter",
+  "text": [
+   "Dear Parents and Guardians,",
+   "",
+   "Our 4th grade class is going to the Science Center on Friday, October 15. The bus leaves at 8:30 a.m. and lunch is not provided.",
+   "",
+   "Please fill in and send back by October 8:",
+   "",
+   "Student's name:",
+   "Will your child ride the bus or will you drive them yourself?",
+   "Does your child need a packed lunch from the cafeteria? If yes, please say",
+   "what kind of sandwich.",
+   "What is the best way to reach you during the trip?",
+   "Would you like to come as a chaperone (we need 4 adults)?",
+   "Comments or concerns:",
+   "",
+   "I give permission for my child to attend the field trip.",
+   "Parent signature: ____________",
+   "",
+   "Questions? Call Ms. Alvarez at 555-0177."
+  ],
+  "asks": [
+   "Please tell me: student's name.",
+   "Will your child ride the bus or will you drive them yourself?",
+   "Does your child need a packed lunch from the cafeteria? If yes, please say what kind of sandwich.",
+   "What is the best way to reach you during the trip?",
+   "Would you like to come as a chaperone (we need 4 adults)?",
+   "Please tell me: comments or concerns."
+  ],
+  "more": []
  }
 ]

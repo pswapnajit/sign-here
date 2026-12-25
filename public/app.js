@@ -33,9 +33,10 @@ const app = {
 /**
  * What belongs to one letter. `kept`: answers they took back with "Change", until there is a new one.
  * `extras`: they chose what else goes on it. `signed`: their name is on it. `mine`: this is the letter saved in this browser.
+ * `lost`: why it cannot be kept, although no other letter is in the way.
  */
 function blank() {
-  return { id: crypto.randomUUID(), answers: {}, blobs: {}, drafts: {}, kept: {}, mine: false, reply: null, rights: false, how: false, extras: false, signed: false, watched: false, skipped: false, shown: new Set() };
+  return { id: crypto.randomUUID(), answers: {}, blobs: {}, drafts: {}, kept: {}, mine: false, lost: '', reply: null, rights: false, how: false, extras: false, signed: false, watched: false, skipped: false, shown: new Set() };
 }
 /** @type {{ ask: Record<string, any>, ui: Record<string, any>, sample: Record<string, any> }} */
 const clips = await fetch('/clips/manifest.json').then((r) => (r.ok ? r.json() : null)).catch(() => null) ?? { ask: {}, ui: {}, sample: {} };
@@ -64,6 +65,7 @@ function el(/** @type {string} */ tag, /** @type {Record<string, any>} */ props 
 function show(/** @type {string} */ view) {
   for (const s of document.querySelectorAll('.view')) /** @type {HTMLElement} */ (s).hidden = s.id !== view;
   document.body.dataset.view = view;
+  if (view !== 'home') tellKept();
   window.scrollTo(0, 0);
   const h = /** @type {HTMLElement | null} */ (document.querySelector(`#${view} h1`));
   if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); }
@@ -110,7 +112,8 @@ $('demo-go').onclick = () => {
   begin('sample');
 };
 
-const stored = () => { try { return JSON.parse(localStorage.getItem(SAVED) ?? 'null'); } catch { return null; } };
+const parsed = (/** @type {() => string | null} */ text) => { try { return JSON.parse(text() ?? 'null'); } catch { return null; } };
+const stored = () => parsed(() => localStorage.getItem(SAVED));
 const letterOf = (/** @type {any} */ s) => (s?.typed?.name ? s.letterId === 'custom' ? customLetter(s.questions ?? [], s.dropped) : LETTERS.find((x) => x.id === s.letterId) : null);
 /** The letter that this browser keeps. Another tab may change it, erase it or start another one, so nothing here is remembered. */
 function offerResume() {
@@ -139,9 +142,15 @@ $('resume').onclick = () => {
   signed && !openQuestions(letter, answers).length ? done() : setup(letter);
 };
 offerResume();
-addEventListener('storage', () => {
-  app.mine = false; // another tab wrote it, so what is kept is not the letter on this page
-  if (inView('work') || inView('done')) tellKept();
+addEventListener('storage', (e) => {
+  if (e.key && e.key !== SAVED) return;
+  Object.assign(app, { mine: false, lost: '' }); // another tab wrote it, so what is kept is not the letter on this page
+  if (hasAnswers() && !stored()) {
+    // Whoever erases this letter in another tab wants it gone from this browser. If it was another letter, there is room for this one now.
+    if (!e.oldValue || parsed(() => e.oldValue)?.id === app.id) app.lost = 'This letter was erased in another tab, so it is not kept.';
+    else save();
+  }
+  tellKept();
   offerResume();
 });
 
@@ -151,26 +160,40 @@ async function repliesTo(/** @type {{ id: string, key: string }} */ { id, key })
   return /** @type {any[]} */ ((await res.json()).replies ?? []);
 }
 
+const settled = (/** @type {any} */ a) => (a && (a.locked || a.skipped) && !a.second ? a : null);
+/** Their own letter is on this page, with something on it. */
+const hasAnswers = () => app.mode !== 'sample' && Boolean(app.letter) && Object.values(app.answers).some(settled);
+/** The letter that another tab has written since, if there is one. It may be a newer copy of this one. */
+function rival() {
+  const kept = app.mine ? null : stored();
+  return Object.keys(kept?.answers ?? {}).length ? kept : null;
+}
 /** Why the letter on this page is not the one that this browser keeps, if that is so. */
 function unkept() {
-  const kept = stored();
-  if (app.mode === 'sample' || app.mine || !Object.keys(kept?.answers ?? {}).length) return '';
-  return kept.id === app.id ? 'This letter is also open in another tab. The answers there are newer, so the ones here are not kept.' : 'There is another letter in another tab, and this browser keeps only one. This one is not kept.';
+  if (app.mode === 'sample' || !app.letter) return '';
+  const other = rival();
+  if (!other) return app.lost;
+  return other.id === app.id ? 'This letter is also open in another tab. The answers there are newer, so the ones here are not kept.' : 'There is another letter in another tab, and this browser keeps only one. This one is not kept.';
 }
-function tellKept(why = unkept()) {
-  const then = `${app.signed ? 'Print or copy it' : 'Finish it'} before you close this tab.${app.reply ? ' An answer to your link can only be seen while this tab is open.' : ''}`;
-  $('not-kept').textContent = why && `${why} ${then}`;
-  return Boolean(why);
+function tellKept() {
+  const why = unkept();
+  $('not-kept').textContent = why && `${why} ${app.signed ? 'Print or copy it' : 'Finish it'} before you leave this page.${app.reply ? ' An answer to your link can only be seen while this tab is open.' : ''}`;
 }
+/** What is not kept would be gone at once. The browser asks first, in its own words. */
+addEventListener('beforeunload', (e) => { if (hasAnswers() && unkept()) e.preventDefault(); });
+
 function save() {
-  if (app.mode === 'sample' || tellKept()) return; // a demo must not replace somebody's own letter, and an old tab must not replace a newer one
+  if (app.mode === 'sample') return; // a demo must not replace somebody's own letter
+  if (rival()) return tellKept(); // and an old tab must not replace a newer letter
   const { id, letter, typed, reply, rights, how, extras, signed, watched } = app;
-  const answers = Object.fromEntries(Object.entries(app.answers).filter(([, a]) => /** @type {any} */ (a).locked || /** @type {any} */ (a).skipped));
+  // An answer that is only being changed stays as it was until there is a new one.
+  const answers = Object.fromEntries(letter.questions.map((/** @type {any} */ q) => [q.id, settled(app.answers[q.id]) ?? settled(app.kept[q.id]?.a)]).filter((/** @type {any[]} */ [, a]) => a));
   const own = letter.id === 'custom' ? { questions: letter.questions, dropped: letter.dropped } : {};
   try {
     localStorage.setItem(SAVED, JSON.stringify({ id, letterId: letter.id, ...own, typed, answers, reply, rights, how, extras, signed, watched }));
-    app.mine = true;
-  } catch { tellKept('This browser does not let me keep your letter.'); } // a private window, or a full disk. The letter still works.
+    Object.assign(app, { mine: true, lost: '' });
+  } catch { app.lost = 'This browser does not let me keep your letter.'; } // a private window, or a full disk. The letter still works.
+  tellKept();
 }
 
 /* ---------- setup ---------- */
@@ -211,7 +234,7 @@ document.addEventListener('click', (e) => {
 
 /** What a pasted form becomes, before anything starts. */
 $('own-text').oninput = () => {
-  const { questions, orders, dropped } = questionsFrom($('own-text').value);
+  const { questions, orders, dropped } = questionsFrom($('own-text').value.slice(0, TOO_LONG));
   const n = questions.length;
   const list = (/** @type {string[]} */ lines) => lines.map((l) => `“${l.length > 60 ? `${l.slice(0, 57).trim()}…` : l}”`).join(', ');
   $('own-list').replaceChildren(...questions.map((q) => el('li', {}, q.ask)));
@@ -255,10 +278,11 @@ $('setup-form').addEventListener('submit', (/** @type {SubmitEvent} */ e) => {
   if (!$('agree').checked) return stop(AGREE, $('agree'));
   if (mode !== 'sample' && !app.mine && !erases && Object.keys(stored()?.answers ?? {}).length) {
     erases = true;
-    return stop('This browser keeps one letter. Starting this one erases the other, and any answer to it. To keep it, press Back and open it. To go on, press Start again.');
+    return stop(stored().id === app.id ? 'This letter has newer answers in another tab. Starting here puts the older ones back. To keep the newer ones, press Back and open the letter again. To go on, press Start again.'
+      : 'This browser keeps one letter. Starting this one erases the other, and any answer to it. To keep it, press Back and open it. To go on, press Start again.');
   }
   app.letter = letter;
-  app.mine = true; // whatever was kept before, they have been told
+  Object.assign(app, { mine: true, lost: '' }); // whatever was kept before, they have been told
   app.teach = $('teach').checked;
   begin(mode);
 });
@@ -536,7 +560,10 @@ function setPhase(phase, s) {
   const buttons = (s.actions ?? []).map((a) => {
     const at = old.findIndex((b) => b.textContent === a.label || (!next && a.key && b.dataset.key === a.key));
     const [b] = at < 0 ? [el('button', { type: 'button' })] : old.splice(at, 1);
-    if (b.textContent !== a.label) b.innerHTML = `${a.icon ? icon(a.icon) : ''}<span>${a.label}</span>`;
+    if (b.textContent !== a.label) {
+      b.innerHTML = a.icon ? icon(a.icon) : '';
+      b.append(el('span', {}, a.label)); // it may come from a pasted form
+    }
     Object.assign(b, {
       className: `big ${a.look ?? ''}`,
       onclick: (/** @type {MouseEvent} */ e) => {
@@ -1406,7 +1433,7 @@ async function renameLink() {
   const res = await fetch(`/api/letters/${reply.id}`, { method: 'POST', body: JSON.stringify({ key: reply.key, from }) }).catch(() => null);
   if (!res?.ok || app.reply !== reply) return; // the next time this letter is opened, it tries again
   reply.from = from;
-  save();
+  if (app.mine) save();
 }
 
 function done() {
@@ -1471,6 +1498,7 @@ $('print').onclick = () => print();
 /** Anything else to change means that the name comes off, and goes on again at the end. */
 $('more').onclick = () => {
   Object.assign(app, { signed: false, extras: false });
+  tellKept();
   app.mode ? begin(app.mode) : setup(app.letter);
   app.auto = false; // now it is the visitor who decides
 };
@@ -1500,7 +1528,11 @@ async function addLink() {
 }
 $('again').onclick = () => { $('erase').hidden = false; $('again').hidden = true; $('erase-no').focus(); };
 $('erase-no').onclick = () => { $('erase').hidden = true; $('again').hidden = false; $('again').focus(); };
-$('erase-yes').onclick = () => { if (app.mode !== 'sample' && stored()?.id === app.id) localStorage.removeItem(SAVED); location.href = '/'; };
+$('erase-yes').onclick = () => {
+  if (app.mode !== 'sample' && app.mine) localStorage.removeItem(SAVED); // what another tab has written since is not this letter
+  app.answers = {};
+  location.href = '/';
+};
 
 let polling = 0;
 async function pollReplies() {
