@@ -388,3 +388,19 @@ test('a fatal error closes the call, a small one does not', async () => {
   ch.server({ type: 'error', fatal: true, error: { code: 'insufficient_credits' } });
   assert.equal(call.state, 'closed');
 });
+
+test('a sentence is sent in a form that the avatar signs again, and as a whole', async () => {
+  const { call, ch } = await live();
+  const said = [];
+  for (const text of ['The class is on Tuesday.', 'The class is on Tuesday.', 'Dr. Lee is here. It is at 2 p.m. in room 4.', 'It is at 2 p.m.', 'Dr. Lee is here.', 'Tuesday.', 'Tuesday.', 'Tuesday']) {
+    const done = call.sign(text);
+    const { type, text: sent } = ch.sent.at(-1);
+    assert.equal(type, 'slg.render');
+    said.push(sent);
+    ch.server({ type: 'slg.render.started', item_id: `i${said.length}`, text: sent });
+    ch.server({ type: 'slg.render.done', item_id: `i${said.length}`, status: 'completed' });
+    void done;
+    call.hush?.();
+  }
+  assert.deepEqual(said, ['The class is on Tuesday.', 'The  class is on Tuesday.', 'Dr Lee is here. It is at 2 pm in room 4.', 'It is at 2 pm.', 'Dr  Lee is here.', 'Tuesday.', 'Tuesday .', 'Tuesday  ']);
+});

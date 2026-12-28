@@ -3,7 +3,8 @@
 // the browser never holds a key or a secret.
 // Docs: https://docs.sign-speak.com/guides/realtime
 
-const CONNECT_MS = 15_000;
+/** From another continent this took up to 16 seconds. */
+const CONNECT_MS = 30_000;
 /** The slowest model needs about 3 seconds after the last sign. */
 const FINAL_MS = 12_000;
 /** How long the avatar may take to start, or to go on with the next sentence. */
@@ -19,11 +20,18 @@ const TITLE = /\b(?:Dr|Mrs?|Ms|Prof|Mt|Apt|Bldg|Rm|Ste|ext|approx)\.$/i;
 /** These may also be the last word of a sentence. */
 const SHORTENED = /\b(?:[ap]\.m|St|Ave|Blvd|Rd|Jr|Sr|etc|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec|Mon|Tues?|Wed|Thu(?:rs?)?|Fri|Sat|Sun|\p{L})\.$/iu;
 const STARTS = /^["'“‘(]*(?:The|An?|It|I|We|He|She|They|You|My|Our|His|Her|Their|Your|This|That|These|There|Here|Please|Is|Are|Was|Do|Does|Did|Can|Could|Will|Would|Have|Has|If|When|Then|And|But|So|What|Who|Where|How|Why|No|Yes|Not|Thank|Someone|On|In|At|For|From|To|After|Before)\b/;
-/** How many sentences there are to sign. "Dr. Lee" and "2 p.m. on Monday" are not two, "at 2 p.m. It is" is. */
-export function sentences(/** @type {string} */ text) {
+/** The sentences there are to sign. "Dr. Lee" and "2 p.m. on Monday" are not two, "at 2 p.m. It is" is. */
+function split(/** @type {string} */ text) {
   const parts = text.trim().split(/(?<=[.!?]["'”’)]*)\s+(?=["'“‘(]*[\p{L}\p{N}])/u);
-  return parts.filter((p, i) => i === 0 || (!TITLE.test(parts[i - 1]) && (!SHORTENED.test(parts[i - 1]) || STARTS.test(p)))).length;
+  /** @type {string[]} */
+  const out = [];
+  parts.forEach((p, i) => {
+    if (i === 0 || (!TITLE.test(parts[i - 1]) && (!SHORTENED.test(parts[i - 1]) || STARTS.test(p)))) out.push(p);
+    else out[out.length - 1] += ` ${p}`;
+  });
+  return out;
 }
+export const sentences = (/** @type {string} */ text) => split(text).length;
 
 /** @typedef {{ event: string, want: string, sentences: number, got: string, done: number, items: Map<string, string>, timer: number, tell: (sentence: string) => void, over: (ok: boolean) => void }} Render */
 /** @typedef {{ tag: string, event: string, end?: string, stopped: boolean, skipped?: boolean, item: string, timer: number }} Read */
@@ -46,6 +54,7 @@ export class SignCall extends EventTarget {
   /** Results we gave up on, which may still arrive. */
   #overdue = 0;
   /** @type {Render | null} */ #render = null;
+  /** How often each sentence was sent on this call. @type {Map<string, number>} */ #sent = new Map();
   /** Cancels that Sign-Speak has not confirmed yet. */
   #canceling = 0;
   state = 'idle';
@@ -301,6 +310,22 @@ export class SignCall extends EventTarget {
   /* ---------- the avatar ---------- */
 
   /**
+   * What is sent to the avatar: the same words, in a form that it signs as a whole.
+   * It ends a sentence at every period, so "Dr. Lee" and "2 p.m." go without theirs.
+   * On one call it also silently skips a sentence that it has signed before,
+   * and "Watch again" would show nothing. One more space between two words
+   * makes it sign the same words again.
+   */
+  #afresh(/** @type {string} */ text) {
+    return split(text).map((whole) => {
+      const s = whole.replace(/([ap])\. ?m\b\.?(?=$|(.)?)/gi, (_, half, next = '') => `${half}m${next ? '' : '.'}`).replace(/\.(?=\s)/g, '');
+      const n = this.#sent.get(letters(s)) ?? 0;
+      this.#sent.set(letters(s), n + 1);
+      return !n ? s : s.includes(' ') ? s.replace(' ', ' '.repeat(n + 1)) : s.replace(/([.!?]?)$/, `${' '.repeat(n)}$1`);
+    }).join(' ');
+  }
+
+  /**
    * Asks the avatar to sign. Resolves true once the whole text was signed.
    * `tell` hears each sentence at the moment the avatar starts it.
    */
@@ -315,7 +340,7 @@ export class SignCall extends EventTarget {
       };
       this.#render = r;
       this.#patience(r, NEXT_MS);
-      r.event = this.#send({ type: 'slg.render', text: text.slice(0, 10_000) });
+      r.event = this.#send({ type: 'slg.render', text: this.#afresh(text.slice(0, 10_000)) });
       if (!r.event) r.over(false);
     }));
   }

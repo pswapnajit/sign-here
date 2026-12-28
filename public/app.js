@@ -1,6 +1,6 @@
 import { LETTERS, compose, plainText, toSign, openQuestions, customLetter, subjectOf, notHere, tidy, madeWith } from './lib/letters.js';
 import { questionsFrom, TOO_LONG } from './lib/forms.js';
-import { facts, missing, oddDay, reply, choice, compare } from './lib/check.js';
+import { facts, missing, oddDay, reply, choice, compare, otherNumbers } from './lib/check.js';
 import { SignCall } from './lib/signcall.js';
 import { openCamera, blankStream, SampleSigner, Tape, filmAvatar } from './lib/camera.js';
 
@@ -711,7 +711,7 @@ async function listen(/** @type {string} */ note = '') {
   record();
   if (app.mode === 'sample') {
     if (++app.takes > 3) return pause('I could not read the sample signer three times. You can type this answer, or try once more.');
-    setPhase('listen', { cue: note || 'The sample signer answers.', caption: q.ask, look: 'me', actions: [{ label: 'Type it instead', icon: 'type', on: typeIt, manual: true }] });
+    setPhase('listen', { cue: note || (app.takes > 1 ? 'The sample signer answers again, slower.' : 'The sample signer answers.'), caption: q.ask, look: 'me', actions: [{ label: 'Type it instead', icon: 'type', on: typeIt, manual: true }] });
     await wait(500);
     if (turn === app.turn) sampleSigns();
     return;
@@ -989,7 +989,7 @@ function heardReply(/** @type {string} */ text) {
   const said = phase === 'choose' ? choice(text) : reply(text);
   const act = said && /** @type {any} */ (REPLY)[phase][said];
   if (act) return act();
-  cue(text.trim() ? `I read “${text.trim().replace(/\.$/, '')}”. Please choose, or sign ${phase === 'choose' ? 'ONE or TWO' : 'YES or NO'}.` : question());
+  cue(text.trim() ? `I read “${text.trim().replace(/\.$/, '')}”. Please choose, or sign ${phase === 'choose' ? 'NUMBER ONE or NUMBER TWO' : 'YES RIGHT or NO WRONG'}.` : question());
   if (app.mode === 'sample' && app.auto) pressInstead();
 }
 
@@ -1014,10 +1014,11 @@ function goNext() {
 }
 
 function again() {
+  const old = app.answers[current().id]?.text ?? '';
   delete app.answers[current().id];
   delete app.drafts[current().id];
   drawPaper();
-  listen();
+  listen(app.mode === 'camera' && /\d/.test(old) ? 'Your turn. I read numbers better when they are signed slowly.' : '');
 }
 
 function skip() {
@@ -1067,7 +1068,8 @@ async function sampleSigns() {
   const { turn } = app;
   const clip = clips.sample[`${app.letter.id}-${current().id}`];
   startReading();
-  clip ? await app.sample.play(clip.src).catch(() => {}) : await wait(2200);
+  // Like anybody who was not understood, it signs slower the next time.
+  clip ? await app.sample.play(clip.src, app.takes > 1 ? 0.55 : 1).catch(() => {}) : await wait(2200);
   await wait(350);
   if (turn === app.turn) stopReading();
 }
@@ -1099,18 +1101,29 @@ async function sampleReplies() {
   const { turn } = app;
   const { sign } = await wish();
   if (turn !== app.turn || !app.auto) return;
-  if (sign === 'no' && ++app.tries > 1) {
-    app.auto = false;
-    return cue('IRIS read this differently twice. You can fix the words, or let the sample signer go on.');
-  }
+  if (sign === 'no' && ++app.tries > 2) return sampleTypes();
   const clip = clips.sample[sign];
   if (!isLive() || !(clip || mock) || !app.call.read(`reply:${turn}`)) return pressInstead();
   hideMine();
   $('stage').dataset.look = 'me';
-  cue(`The sample signer signs ${sign.toUpperCase()}`);
+  cue(`The sample signer signs ${clip?.text.replace(/\.$/, '').toUpperCase() ?? sign.toUpperCase()}`);
   clip ? await app.sample.play(clip.src).catch(() => {}) : await wait(900);
   await wait(300);
   if (turn === app.turn) app.call.stop();
+}
+
+/** Two tries were not enough, so it does what a person can do: it types the words, and the avatar signs those back. */
+async function sampleTypes() {
+  const words = script();
+  fix(false);
+  const { turn } = app;
+  cue('IRIS read this wrong again. The sample signer types it instead.');
+  const box = $('fixer-text');
+  for (let i = 1; i <= words.length && turn === app.turn; i++) { box.value = words.slice(0, i); await wait(35); }
+  await wait(1200);
+  if (turn !== app.turn || !app.auto || !words) return;
+  box.oninput?.();
+  [...$('actions').children].find((b) => b.textContent.includes('Check it in ASL'))?.click();
 }
 
 async function pressInstead() {
@@ -1164,6 +1177,10 @@ const compared = new Map();
  */
 function sameAnswer(/** @type {any} */ q, /** @type {string} */ a, /** @type {string} */ b) {
   if (tidy(a).toLowerCase() === tidy(b).toLowerCase()) return Promise.resolve(true);
+  if (otherNumbers(a, b)) {
+    log('second', { type: 'comparison.completed', text: `“${a}” and “${b}”: not the same number`, model: 'rules' });
+    return Promise.resolve(false);
+  }
   const body = JSON.stringify({ ask: q.ask, a, b });
   const told = compared.get(body) ?? fetch('/api/same', { method: 'POST', body, signal: AbortSignal.timeout(6000) })
     .then((r) => r.json()).then(({ same }) => same, () => null)
@@ -1206,7 +1223,7 @@ async function choose(/** @type {any} */ q, /** @type {any} */ a) {
     el('b', { className: 'no' }, String(i + 1)), el('p', {}, text),
     el('button', { type: 'button', className: 'big', html: `${icon('eye')}<span>Watch</span>`, ariaLabel: `Watch ${i + 1} in ASL: ${text}`, onclick: () => watch(i) }),
     el('button', { type: 'button', className: 'big flagged', ariaLabel: `I meant ${i + 1}: ${text}`, onclick: (/** @type {MouseEvent} */ e) => { if (!tooSoon(e)) pick(i); } }, 'This one'))));
-  setPhase('choose', { cue: question('choose'), look: 'avatar', actions: [...choices().slice(1), ...takeOver()], keys: youCanSign('ONE', 'TWO', 'NEITHER') });
+  setPhase('choose', { cue: question('choose'), look: 'avatar', actions: [...choices().slice(1), ...takeOver()], keys: youCanSign('NUMBER ONE', 'NUMBER TWO', 'NEITHER') });
   showMine(q, a);
   await explain('two');
   // Two English sentences are hard to compare if English is the problem, so the avatar signs one after the other.
@@ -1224,12 +1241,10 @@ async function watch(/** @type {number} */ i) {
   mark(-1);
   $('caption').textContent = '';
   avatarInView();
-  const live = await ready();
-  if (!here()) return false;
-  if (!live) { $('caption').textContent = 'The signing avatar is not connected right now.'; return false; }
-  const seen = await signLive(two[i], () => { if (here()) { mark(i); $('caption').textContent = two[i]; } });
+  const seen = await signBack(turn, two[i], () => { if (here()) { mark(i); $('caption').textContent = two[i]; } });
   if (!here()) return false;
   mark(-1);
+  if (!seen && !isLive()) { $('caption').textContent = 'The signing avatar is not connected right now.'; return false; }
   $('caption').textContent = ''; // the last one signed is not the one that was picked
   return seen;
 }

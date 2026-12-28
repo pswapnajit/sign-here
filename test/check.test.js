@@ -193,3 +193,9 @@ for (const [name, [agree, list]] of Object.entries(pairs)) {
     for (const [a, b] of list) { assert.equal(compare(a, b).agree, agree, `${a} | ${b}`); assert.equal(compare(b, a).agree, agree, `${b} | ${a}`); }
   });
 }
+
+test('a number that only one reading has is worth asking about', async () => {
+  const { otherNumbers } = await import('../public/lib/check.js');
+  for (const [a, b] of [['It is in the science building, room 214.', 'It is in the science building.'], ['On January 12 at 2 pm.', 'On January 2nd at 2 pm.'], ['At 2:30.', 'At 2.'], ['It costs $950.', 'It costs 905 dollars.']]) assert.ok(otherNumbers(a, b), `${a} | ${b}`);
+  for (const [a, b] of [['Room two fourteen.', 'Room 214.'], ['On January 12th at 2:00 pm.', 'The 12th of January, 2 pm.'], ['Twenty minutes late.', '20 minutes late.'], ['A dozen cupcakes.', '12 cupcakes.'], ['I have two cats.', 'I have cats.']]) assert.ok(!otherNumbers(a, b), `${a} | ${b}`);
+});

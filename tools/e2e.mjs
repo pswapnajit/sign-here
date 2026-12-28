@@ -246,12 +246,12 @@ const scenarios = {
     await p.sign();
     check('shows both and asks', await phase('choose', 9000));
     check('there is no yes until one is picked', (await page.locator('#actions >> text=Yes').count()) === 0);
-    const lit = (n) => page.waitForFunction((i) => [...document.querySelectorAll('#second .option')].findIndex((o) => o.classList.contains('now')) === i, n, { timeout: 8000 }).then(() => true, () => false);
+    const lit = (n) => page.waitForFunction((i) => [...document.querySelectorAll('#second .option')].findIndex((o) => o.classList.contains('now')) === i, n, { timeout: 15_000 }).then(() => true, () => false);
     check('signs the first reading by itself, and marks it', await lit(0) && (await p.caption()) === 'I have a biology class at the college.', await p.caption());
     await page.screenshot({ path: 'work/e2e-second.png' });
     check('and then the second', await lit(1) && (await p.caption()) === 'I have a chemistry test at the college.' && (await p.locked()) === 0, await p.caption());
     await p.signs('Hello.');
-    check('any other sign asks again', await page.waitForFunction(() => /ONE or TWO/.test(document.getElementById('cue').textContent)).then(() => true, () => false) && (await p.now()) === 'choose', await p.cue());
+    check('any other sign asks again', await page.waitForFunction(() => /NUMBER ONE or NUMBER TWO/.test(document.getElementById('cue').textContent)).then(() => true, () => false) && (await p.now()) === 'choose', await p.cue());
     await p.signs('Two.');
     check('signing TWO picks the second, which is signed back before the yes', (await phase('check')) && (await phase('confirm')) && (await p.caption()) === 'I have a chemistry test at the college.' && (await p.locked()) === 0, await p.caption());
     await p.press('Sign again');
@@ -283,10 +283,10 @@ const scenarios = {
     check('one small word that changes the meaning is', await phase('choose', 9000) && (await both()).includes('was every Tuesday'));
     await page.waitForTimeout(600); await page.click('#second .option >> nth=0 >> text=This one'); await p.yes();
     await phase('ask'); await p.sign();
-    check('without the model, the rules see another room number', await phase('choose', 9000) && (await both()).includes('241'));
+    check('the rules see another room number, and the model is not asked', await phase('choose', 9000) && (await both()).includes('241'));
     await page.waitForTimeout(600); await page.click('#second .option >> nth=0 >> text=This one'); await p.yes();
     await phase('ask'); await p.sign();
-    check('and they let the same thing pass', await phase('confirm') && await quiet(4), `${await p.now()}, compared ${p.compared.length}`);
+    check('and they let the same thing pass', await phase('confirm') && await quiet(3), `${await p.now()}, compared ${p.compared.length}`);
     await end(p);
   },
   async 'late second reading'() {
@@ -370,7 +370,7 @@ const scenarios = {
     await page.click('#demo-go');
     const at = Date.now();
     check('one press starts it', await phase('ask'));
-    check('other words for the same get a YES', await page.waitForFunction(() => /signs (YES|NO)/.test(document.getElementById('cue').textContent), null, { timeout: 30_000 }).then(() => p.cue()) === 'The sample signer signs YES', await p.cue());
+    check('other words for the same get a YES', await page.waitForFunction(() => /signs (YES|NO)/.test(document.getElementById('cue').textContent), null, { timeout: 30_000 }).then(() => p.cue()).then((c) => c.startsWith('The sample signer signs YES')), await p.cue());
     await page.waitForFunction(() => /Thursday/.test(document.getElementById('caption').textContent), null, { timeout: 60_000 });
     check('people who do not sign can see what was meant', (await page.textContent('#script')).includes('on Tuesday at 2 pm'), await page.textContent('#script'));
     await p.set({ mockReply: 'No.' });
@@ -384,20 +384,17 @@ const scenarios = {
     check("it does not replace a letter of the visitor's own", (await page.evaluate(() => localStorage.getItem('sign-here:1'))) === null);
     await end(p, 'e2e-sample');
   },
-  async 'sample signer misread twice'() {
-    const p = await visit(chrome, 'sample signer misread twice', { clips: true });
+  async 'sample signer misread three times'() {
+    const p = await visit(chrome, 'sample signer misread three times', { clips: true });
     const { page, check, phase } = p;
     await p.set({ mockSaid: ['I like turtles.', 'I like turtles.', 'I like turtles.', 'I like turtles.'], mockReply: 'No.' });
     await page.check('#demo-agree');
     await page.click('#demo-go');
-    check('it stops and says so', await page.waitForFunction(() => document.getElementById('cue').textContent.includes('differently twice'), null, { timeout: 60_000 }).then(() => true, () => false), await p.cue());
-    await p.press('Fix words');
-    await page.fill('#fixer-text', SAMPLE.purpose);
-    await p.press('Check it in ASL');
-    check('fixed words are signed back too', await phase('check') && await phase('confirm') && (await p.locked()) === 0);
+    check('it types the words instead, and says so', await page.waitForFunction(() => document.getElementById('cue').textContent.includes('types it instead'), null, { timeout: 60_000 }).then(() => true, () => false), await p.cue());
     await p.set({ mockReply: 'Yes.' });
-    await p.press('Let the sample signer go on');
-    check('and the sample signer can take over again', await phase('locked', 15_000));
+    check('typed words are signed back too', await phase('check', 15_000) && await phase('confirm') && (await p.locked()) === 0);
+    check('and get the YES that puts them on the letter', await phase('locked', 15_000), await p.cue());
+    check('with the words that were meant', (await page.textContent('#caption')).includes(SAMPLE.purpose.replace(/\.$/, '')), await page.textContent('#caption'));
     await end(p);
   },
   async 'typing'() {
@@ -499,7 +496,7 @@ const scenarios = {
     check('it stays for the question', (await mine()).shown);
     const signed = await page.evaluate(() => mockSigned.length);
     await p.press('Slower');
-    const slow = await page.waitForFunction(() => { const v = document.getElementById('ask-clip'); return !v.hidden && v.videoWidth > 0 && v.currentTime > 0.2 && [v.playbackRate, v.src.slice(0, 5), v.videoWidth]; }, null, { timeout: 6000 }).then((h) => h.jsonValue(), () => null);
+    const slow = await page.waitForFunction(() => { const v = document.getElementById('ask-clip'); return !v.hidden && v.src.startsWith('blob:') && v.videoWidth > 0 && v.currentTime > 0.2 && [v.playbackRate, v.src.slice(0, 5), v.videoWidth]; }, null, { timeout: 6000 }).then((h) => h.jsonValue(), () => null);
     check('the sign-back can be watched slower, without signing it again', String(slow) === '0.55,blob:,968' && (await page.evaluate(() => mockSigned.length)) === signed && (await p.now()) === 'confirm', String(slow));
     // NO, and then straight on with the new answer, before the app has said a word
     const before = p.asked.length;

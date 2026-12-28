@@ -481,6 +481,15 @@ const TURNS = [[/\bor\b/i], [/\bonly\b/i], [/\boff\b/i, /\b(?:off|out|broken)\b/
   [/\b(?:video|online|remote|virtual)\b/i, /\b(?:video|online|remote|virtual|zoom|internet|computer)\b/i]];
 const turned = (/** @type {string} */ a, /** @type {string} */ b) => TURNS.some(([word, other = word]) => word.test(spoken(a)) && !other.test(spoken(b)));
 
+const WORDED = new RegExp(`\\b(?:${Object.entries(NUMBER_WORDS).filter(([, n]) => n > 12).map(([w]) => w).join('|')})\\b`, 'gi');
+/** Room 214, January 12, $950: every number of two digits or more, and every time with minutes. */
+const numbers = (/** @type {string} */ text) => [...new Set(level(text).replace(/\bdozen\b/gi, '12').replace(WORDED, (w) => number(w.toLowerCase())).replace(/(\d):00\b/g, '$1').match(/\d+(?:[:.]\d+)?/g)?.filter((n) => n.replace(/\D/g, '').length > 1))].sort().join();
+/**
+ * A number that only one reading has. The language model lets "the science
+ * building" pass for "the science building, room 214", so it is not asked then.
+ */
+export const otherNumbers = (/** @type {string} */ a, /** @type {string} */ b) => numbers(a) !== numbers(b);
+
 /**
  * Two models read the same signing. Do they agree? A language model on the
  * server knows that better, so these rules are for when it cannot be asked. They

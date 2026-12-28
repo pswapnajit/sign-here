@@ -36,6 +36,8 @@ test('the rest of the letter is the fixed template with typed names', () => {
 test('tidy only touches the edges', () => {
   assert.equal(tidy('  i need   a deaf interpreter '), 'I need a deaf interpreter.');
   assert.equal(tidy('Is that ok?'), 'Is that ok?');
+  assert.equal(tidy('it is at 2 p. m.'), 'It is at 2 pm.');
+  assert.equal(tidy('It is at 2 p. m. It is far.'), 'It is at 2 p.m. It is far.');
   assert.equal(tidy(''), '');
 });
 

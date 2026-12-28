@@ -1,1 +1,274 @@
-{ "ask": {}, "ui": {}, "sample": {} }
+{
+ "ask": {
+  "repair-broken": {
+   "src": "/clips/ask-repair-broken.mp4",
+   "text": "What is broken?",
+   "avatar": "v2-subject-2",
+   "id": "slggen_9e76d0d34fad4e29a29d603a28e34f2d",
+   "seconds": 0.9
+  },
+  "interpreter-when": {
+   "src": "/clips/ask-interpreter-when.mp4",
+   "text": "What day and time is it?",
+   "avatar": "v2-subject-2",
+   "id": "slggen_d44bfbd5fc0546ec9e9599519541592b",
+   "seconds": 1.825
+  },
+  "interpreter-purpose": {
+   "src": "/clips/ask-interpreter-purpose.mp4",
+   "text": "What do you need the interpreter for?",
+   "avatar": "v2-subject-2",
+   "id": "slggen_29e0086a2f294c008979324fc2fb9497",
+   "seconds": 2.4
+  },
+  "interpreter-more": {
+   "src": "/clips/ask-interpreter-more.mp4",
+   "text": "Do you want to tell them anything else?",
+   "avatar": "v2-subject-2",
+   "id": "slggen_db813a943586411d82d42b4f64d9ca63",
+   "seconds": 2.725
+  },
+  "interpreter-kind": {
+   "src": "/clips/ask-interpreter-kind.mp4",
+   "text": "What kind of interpreter works best for you?",
+   "avatar": "v2-subject-2",
+   "id": "slggen_2970ddc9d5f0454f89bf6f608fc1d80a",
+   "seconds": 2.825
+  },
+  "interpreter-where": {
+   "src": "/clips/ask-interpreter-where.mp4",
+   "text": "Where is it?",
+   "avatar": "v2-subject-2",
+   "id": "slggen_d938f6e1db7142b89ac7cb4147d3df44",
+   "seconds": 0.825
+  },
+  "repair-since": {
+   "src": "/clips/ask-repair-since.mp4",
+   "text": "When did it start?",
+   "avatar": "v2-subject-2",
+   "id": "slggen_b4e7c6e474914c1c9e27633de53d1be9",
+   "seconds": 1.45
+  },
+  "repair-visit": {
+   "src": "/clips/ask-repair-visit.mp4",
+   "text": "When can someone come to fix it?",
+   "avatar": "v2-subject-2",
+   "id": "slggen_dd6279d3923444659ddfd1469e7bbe24",
+   "seconds": 2.4
+  },
+  "repair-effect": {
+   "src": "/clips/ask-repair-effect.mp4",
+   "text": "What problem does it cause for you?",
+   "avatar": "v2-subject-2",
+   "id": "slggen_c717af22386445e79c2f8d45ab3be5b6",
+   "seconds": 2.5
+  }
+ },
+ "ui": {
+  "setup": {
+   "src": "/clips/ui-setup.mp4",
+   "text": "First, please type some names. Names are safer to type. You will sign the rest.",
+   "avatar": "v2-subject-2",
+   "id": "slggen_551bcde733924ad0bf7ef06db0d11ed7",
+   "seconds": 4.85
+  },
+  "intro": {
+   "src": "/clips/ui-intro.mp4",
+   "text": "This is Sign Here. I help you write a letter in English. I ask you a question in ASL. You sign your answer. I write it in English, and then I sign the English back to you. No answer goes on the letter until you say yes. Your name goes on last. You can ask for an interpreter, ask your landlord for a repair, or use your own questions.",
+   "avatar": "v2-subject-2",
+   "id": "slggen_f01b578314054d59bc620a6a235b7437",
+   "seconds": 20.475
+  },
+  "limits": {
+   "src": "/clips/ui-limits.mp4",
+   "text": "This does not replace an interpreter. The first letter helps you ask for one. You decide. Nothing changes the English after you say yes, and I do not send anything for you. The signing is AI and it can be wrong, so check every answer. Do not use this for an emergency, medical decisions, the police, court or loans.",
+   "avatar": "v2-subject-2",
+   "id": "slggen_2b53c6fd60ea48b9b798461fcd08f6bf",
+   "seconds": 17.775
+  },
+  "two": {
+   "src": "/clips/ui-two.mp4",
+   "text": "I read your answer in two ways. Watch one, then two. Then sign which one you meant. If both are wrong, sign neither.",
+   "avatar": "v2-subject-2",
+   "id": "slggen_4795d6015a994c82868cbac725dca062",
+   "seconds": 8.3
+  },
+  "person": {
+   "src": "/clips/ui-person.mp4",
+   "text": "In English I had to choose between he and she. ASL does not show that. Please check that word. Then sign yes or no.",
+   "avatar": "v2-subject-2",
+   "id": "slggen_41a4ac4bc7694e8888304c54b0d3cfa6",
+   "seconds": 7.925
+  },
+  "unread": {
+   "src": "/clips/ui-unread.mp4",
+   "text": "I could not read that. That is my mistake, not yours. Please sign it again, or type it.",
+   "avatar": "v2-subject-2",
+   "id": "slggen_28a4b5eb22ef40fca8467b4274f332a9",
+   "seconds": 5.2
+  },
+  "day": {
+   "src": "/clips/ui-day.mp4",
+   "text": "The day and the date do not fit together. Please look at them again. Then sign yes or no.",
+   "avatar": "v2-subject-2",
+   "id": "slggen_ca801847e5a247219d8af030413e2ace",
+   "seconds": 5.2
+  },
+  "when": {
+   "src": "/clips/ui-when.mp4",
+   "text": "I do not see a day or a time. Is that right?",
+   "avatar": "v2-subject-2",
+   "id": "slggen_a3d5b7057dcb4097a6433f854c4826e2",
+   "seconds": 2.35
+  },
+  "consent": {
+   "src": "/clips/ui-consent.mp4",
+   "text": "Your video and your words go to a company named Sign-Speak. Their AI reads ASL and signs ASL. They can keep both and use them to improve their AI. A copy of your video passes through our server. We do not save it. When I read your answer twice, a second AI compares the two. It does not change your words and it does not keep them. Make sure nobody else is in the video. If you agree, check the box.",
+   "avatar": "v2-subject-2",
+   "id": "slggen_975d61958103477ba10e9d55f1621bdf",
+   "seconds": 28.65
+  },
+  "confirm": {
+   "src": "/clips/ui-confirm.mp4",
+   "text": "Is this what you mean? Sign yes or no, or press a button.",
+   "avatar": "v2-subject-2",
+   "id": "slggen_85c513b051d942a9b855ee3841f1bd1e",
+   "seconds": 4.375
+  },
+  "done": {
+   "src": "/clips/ui-done.mp4",
+   "text": "Your letter is ready. You can copy it, email it or print it. You can also watch the whole letter in ASL.",
+   "avatar": "v2-subject-2",
+   "id": "slggen_46f6778b27ed4301912c543cebb8f04b",
+   "seconds": 7.5
+  },
+  "name": {
+   "src": "/clips/ui-name.mp4",
+   "text": "Do you want to put your name on this letter? Sign yes or no, or press a button.",
+   "avatar": "v2-subject-2",
+   "id": "slggen_94d5700b32b344e7820c76f765963940",
+   "seconds": 5.5
+  },
+  "rest": {
+   "src": "/clips/ui-rest.mp4",
+   "text": "Now I will sign the sentences that were on the form. You did not write them, so please watch.",
+   "avatar": "v2-subject-2",
+   "id": "slggen_f8b6fb9a2ca947c3a0cec80c3a229668",
+   "seconds": 5.7
+  },
+  "change": {
+   "src": "/clips/ui-change.mp4",
+   "text": "What do you want to change? Press that line.",
+   "avatar": "v2-subject-2",
+   "id": "slggen_71ab1e40b6f24c7a8ef3647e34cfa60d",
+   "seconds": 2.725
+  },
+  "paused": {
+   "src": "/clips/ui-paused.mp4",
+   "text": "I paused. The camera is off. Press Continue when you are ready.",
+   "avatar": "v2-subject-2",
+   "id": "slggen_4e6051639c2a4df7952c4e820db8b2e5",
+   "seconds": 4.375
+  },
+  "extras": {
+   "src": "/clips/ui-extras.mp4",
+   "text": "Your answers are on the letter. Do you want to add anything else? You can add a link, so they can answer you. You can mention your rights. You can say that you wrote this in ASL. Check the boxes you want, and then press Go on.",
+   "avatar": "v2-subject-2",
+   "id": "slggen_1fe304c5d0714757836551fae8c8457c",
+   "seconds": 14.9
+  },
+  "refused": {
+   "src": "/clips/ui-refused.mp4",
+   "text": "I cannot help with that here. Please ask a person or an interpreter. If you need help now, contact emergency services. You can also change your answer.",
+   "avatar": "v2-subject-2",
+   "id": "slggen_c4ca0abf9d57424ba83cc44c5c71c38b",
+   "seconds": 9.7
+  },
+  "offline": {
+   "src": "/clips/ui-offline.mp4",
+   "text": "The live line is not connected, so I cannot sign your answer now. You can wait and press Watch again, or you can read the English.",
+   "avatar": "v2-subject-2",
+   "id": "slggen_bec95b2b2ce744369a1606a44ecb5e42",
+   "seconds": 8.575
+  },
+  "busy": {
+   "src": "/clips/ui-busy.mp4",
+   "text": "The live line is not ready. You can still sign. Press Start, sign your answer, and then press I am done. I will read the recording.",
+   "avatar": "v2-subject-2",
+   "id": "slggen_2cbc661e6bf14cb1804b4c37f1aed53a",
+   "seconds": 9.8
+  },
+  "answered": {
+   "src": "/clips/ui-answered.mp4",
+   "text": "They answered your letter. Press the button to see the answer in ASL.",
+   "avatar": "v2-subject-2",
+   "id": "slggen_bdece9ef1dee4dad902033c7f73ef5f0",
+   "seconds": 3.475
+  }
+ },
+ "sample": {
+  "interpreter-where": {
+   "src": "/clips/sample-interpreter-where.mp4",
+   "text": "It is in the science building, room 214.",
+   "avatar": "v2-subject-1",
+   "id": "slggen_8337546f226c465eb92ac2567bab9bef",
+   "seconds": 2.8
+  },
+  "interpreter-purpose": {
+   "src": "/clips/sample-interpreter-purpose.mp4",
+   "text": "I have a biology class at the college.",
+   "avatar": "v2-subject-1",
+   "id": "slggen_60548d0752e2485a9a0b83b4978602ff",
+   "seconds": 2.225
+  },
+  "interpreter-when": {
+   "src": "/clips/sample-interpreter-when.mp4",
+   "text": "The class is on Tuesday, January 12, at 2 pm.",
+   "avatar": "v2-subject-1",
+   "id": "slggen_2b95a2520db044d4b304bab379f893ed",
+   "seconds": 3.75
+  },
+  "yes": {
+   "src": "/clips/sample-yes.mp4",
+   "text": "Yes, that is right.",
+   "avatar": "v2-subject-1",
+   "id": "slggen_2f588d52e93145b186ec993f4eed750e",
+   "seconds": 1.2
+  },
+  "interpreter-kind": {
+   "src": "/clips/sample-interpreter-kind.mp4",
+   "text": "I want an interpreter in person, not on video.",
+   "avatar": "v2-subject-1",
+   "id": "slggen_91d503d45ad44a56a2eff70241af82f5",
+   "seconds": 3.225
+  },
+  "no": {
+   "src": "/clips/sample-no.mp4",
+   "text": "No, that is wrong.",
+   "avatar": "v2-subject-1",
+   "id": "slggen_912e14c371714c25a52a4cf71d461d6b",
+   "seconds": 1.2
+  },
+  "one": {
+   "src": "/clips/sample-one.mp4",
+   "text": "Number one.",
+   "avatar": "v2-subject-1",
+   "id": "slggen_0d7868448e284c4285665886c6770f8b",
+   "seconds": 0.75
+  },
+  "two": {
+   "src": "/clips/sample-two.mp4",
+   "text": "Number two.",
+   "avatar": "v2-subject-1",
+   "id": "slggen_2b1da2d6a6d744bcb4acf28c62a47e2a",
+   "seconds": 0.775
+  },
+  "interpreter-more": {
+   "src": "/clips/sample-interpreter-more.mp4",
+   "text": "Please book the same interpreter every week.",
+   "avatar": "v2-subject-1",
+   "id": "slggen_63096dc2ac974608ae90aa9622a042bc",
+   "seconds": 2.95
+  }
+ }
+}

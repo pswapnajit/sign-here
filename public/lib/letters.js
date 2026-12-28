@@ -124,7 +124,9 @@ const fill = (/** @type {string} */ line, /** @type {Record<string, string>} */ 
 
 /** Tidies only the edges: spaces, first capital, final period. The words stay as signed. */
 export function tidy(/** @type {string} */ text) {
-  const t = text.replace(/\s+/g, ' ').trim();
+  // The reader can write "2 p. m.", and then the avatar would sign an M of its own.
+  const t = text.replace(/\s+/g, ' ').trim()
+    .replace(/(\d ?[aApP])\. [mM]\b\.?(?= \p{Lu})/gu, '$1.m.').replace(/(\d ?[ap])\. m\b\.?/gi, '$1m');
   if (!t) return '';
   const capped = t.charAt(0).toUpperCase() + t.slice(1);
   return /[.!?]$/.test(capped) ? capped : `${capped}.`;

@@ -53,7 +53,7 @@ if (film) {
 }
 await page.check('#demo-agree');
 await page.click('#demo-go');
-const done = await page.waitForFunction(() => document.body.dataset.view === 'done' || document.getElementById('stage').dataset.phase === 'paused', null, { timeout: 240_000 }).then(() => true, () => false);
+const done = await page.waitForFunction(() => document.body.dataset.view === 'done' || document.getElementById('stage').dataset.phase === 'paused', null, { timeout: 480_000 }).then(() => true, () => false);
 await page.waitForTimeout(film ? 4000 : 500);
 if (film) await page.evaluate(() => window.stopFilm());
 const seen = await page.evaluate(() => window.seen);

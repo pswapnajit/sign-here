@@ -6,7 +6,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { LETTERS } from '../public/lib/letters.js';
-import { compare, factKey, facts } from '../public/lib/check.js';
+import { compare, factKey, facts, otherNumbers } from '../public/lib/check.js';
 import { sameMeaning } from '../src/judge.ts';
 import { cloudflare, job, pool, root } from './speak.mjs';
 
@@ -18,7 +18,7 @@ const question = (name) => LETTERS.find((l) => name.startsWith(`${l.id}-`))?.que
 const hintFor = (name) => { const q = question(name); return q ? `${q.hint} The question was: ${q.ask}` : undefined; };
 // The same judge as on the live site: a language model, or the rules.
 const cloud = await cloudflare();
-const agree = async (name, a, b) => (await sameMeaning(cloud.env.AI, question(name)?.ask ?? '', a, b)) ?? compare(a, b).agree;
+const agree = async (name, a, b) => !otherNumbers(a, b) && ((await sameMeaning(cloud.env.AI, question(name)?.ask ?? '', a, b)) ?? compare(a, b).agree);
 
 const runs = clips.flatMap(([name, c]) => models.map((model) => ({ name, c, model })));
 const rows = await pool(runs, 4, async ({ name, c, model }) => {

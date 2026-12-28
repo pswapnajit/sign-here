@@ -48,8 +48,9 @@ export class SampleSigner {
     }
   }
 
-  async play(/** @type {string} */ url) {
+  async play(/** @type {string} */ url, speed = 1) {
     this.video.src = url;
+    this.video.playbackRate = speed;
     await this.video.play();
     await new Promise((resolve, reject) => {
       this.video.addEventListener('ended', resolve, { once: true });
