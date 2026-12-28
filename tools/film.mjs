@@ -96,7 +96,7 @@ const open = async (path) => {
 };
 /** Made-up clips and readings, one of them read in two ways. */
 async function pretend(page) {
-  const said = { purpose: 'I have a biology class at the college.', when: 'The class is on Tuesday, January 12, at 2 pm.', where: 'It is in the science building, room 214.', kind: 'I want an interpreter in person, not on video.' };
+  const said = { purpose: 'I have a biology class at the college.', when: 'The class is on Tuesday, January 19, at 2 pm.', where: 'It is in the science building, room 214.', kind: 'I want an interpreter in person, not on video.' };
   const clip = (text) => ({ src: '/clips/x.webm', text, avatar: 'mock' });
   const sample = { ...Object.fromEntries(Object.entries(said).map(([k, t]) => [`interpreter-${k}`, clip(t)])), ...Object.fromEntries(['yes', 'no', 'one', 'two'].map((k) => [k, clip(`${k}.`)])) };
   await page.addInitScript((all) => Object.assign(globalThis, { mockSign: 1800, mockSaid: all }), Object.values(said));
@@ -107,7 +107,7 @@ async function pretend(page) {
     if (pathname === '/api/read') return r.fulfill({ status: 202, json: { file: 'file_mock' } });
     if (r.request().method() === 'POST') return r.fulfill({ status: 202, json: { job: `slrtx_${r.request().postDataJSON().q}` } });
     const q = pathname.split('slrtx_')[1];
-    return r.fulfill({ json: { id: 'mock', status: 'completed', model: 'mock', text: q === 'when' ? 'The class is on Thursday, January 12, at 2 pm.' : said[q] } });
+    return r.fulfill({ json: { id: 'mock', status: 'completed', model: 'mock', text: q === 'when' ? 'The class is on Thursday, January 19, at 2 pm.' : said[q] } });
   });
 }
 /** On the way to a button the eye needs a moment. */
@@ -124,7 +124,7 @@ const scenes = {
     await film.mark('start');
     await press(page, '#demo-agree');
     await press(page, '#demo-go');
-    const end = await page.waitForFunction(() => document.body.dataset.view === 'done' || document.getElementById('stage').dataset.phase === 'paused' && 'paused', null, { timeout: 300_000 }).then((h) => h.jsonValue(), () => 'out of time');
+    const end = await page.waitForFunction(() => document.body.dataset.view === 'done' || document.getElementById('stage').dataset.phase === 'paused' && 'paused', null, { timeout: 480_000 }).then((h) => h.jsonValue(), () => 'out of time');
     if (end !== true) { await film.stop(); return console.log('the letter was not finished:', end); }
     await page.waitForTimeout(6000);
     await press(page, '#open-log');

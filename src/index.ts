@@ -23,7 +23,7 @@ export interface Env extends DeskEnv {
 export const SESSION = {
   modalities: ['slr', 'slg'],
   slr: {
-    model: 'iris.5.view', // best score on short everyday utterances
+    model: 'iris.5.gaze', // of the four, it lost the fewest dates and room numbers in our own test
     interim: { model: 'iris.5.glimpse', rate_hz: 3 },
     fps: 30,
     sign_activity_detection: { enabled: true, autotrigger: false },

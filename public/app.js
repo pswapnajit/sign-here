@@ -705,7 +705,7 @@ async function listen(/** @type {string} */ note = '') {
   pencil('');
   if (!isLive()) {
     if (app.connecting && !queued()) setPhase('wait', { cue: note || 'Connecting. This takes a few seconds.', caption: q.ask, look: 'me', actions: others() });
-    await ready();
+    await ready(app.mode === 'sample' ? 25_000 : LINE_MS); // the sample signer has time
     if (turn !== app.turn) return;
   }
   record();
@@ -785,7 +785,7 @@ function stopReading(ended = false) {
   if (!live) fromClip();
 }
 
-/** No live result: the recording goes to the larger model instead. */
+/** No live result: the recording is read instead. */
 async function fromClip() {
   const { turn } = app;
   if (app.sent === turn) return; // it is already on its way
@@ -1069,7 +1069,7 @@ async function sampleSigns() {
   const clip = clips.sample[`${app.letter.id}-${current().id}`];
   startReading();
   // Like anybody who was not understood, it signs slower the next time.
-  clip ? await app.sample.play(clip.src, app.takes > 1 ? 0.55 : 1).catch(() => {}) : await wait(2200);
+  clip ? await app.sample.play(clip.src, app.takes > 1 ? 0.7 : 1).catch(() => {}) : await wait(2200);
   await wait(350);
   if (turn === app.turn) stopReading();
 }
@@ -1139,7 +1139,7 @@ async function pressInstead() {
 
 /* ---------- a second pair of eyes ---------- */
 
-/** Sends a clip to the larger model, with the question as a hint. */
+/** Has a recorded clip read, with the question as a hint. */
 async function readClip(/** @type {Blob} */ blob, /** @type {any} */ q, /** @type {() => boolean} */ still) {
   const send = async (/** @type {string} */ path, /** @type {RequestInit} */ init, /** @type {number} */ ms) => {
     const res = await fetch(path, { ...init, signal: AbortSignal.timeout(ms) });
@@ -1195,7 +1195,7 @@ function sameAnswer(/** @type {any} */ q, /** @type {string} */ a, /** @type {st
 }
 
 /**
- * A larger model reads the same clip and knows the question. If it disagrees,
+ * The clip is read a second time, and this reading knows the question. If it disagrees,
  * the signer decides, even when the first reading already got a yes.
  */
 async function secondReading(/** @type {Blob} */ blob, /** @type {any} */ q, /** @type {any} */ a) {

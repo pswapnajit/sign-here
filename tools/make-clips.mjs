@@ -12,7 +12,7 @@ import { HOST, SAMPLE, job, pool, root, signer } from './speak.mjs';
 /** What the sample signer says. Recognition has to earn every word of it. */
 export const SAMPLE_ANSWERS = {
   'interpreter-purpose': 'I have a biology class at the college.',
-  'interpreter-when': 'The class is on Tuesday, January 12, at 2 pm.',
+  'interpreter-when': 'The class is on Tuesday, January 19, at 2 pm.',
   'interpreter-where': 'It is in the science building, room 214.',
   'interpreter-kind': 'I want an interpreter in person, not on video.',
   'interpreter-more': 'Please book the same interpreter every week.',
