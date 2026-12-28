@@ -1,5 +1,7 @@
 # Sign Here
 
+**[Try it](https://sign-here.alibi-line.workers.dev)**: press "Watch a sample signer do it". No camera or account needed.
+
 **English paperwork, done in ASL.** Before your name goes on English, see it in ASL.
 
 A signing avatar asks each question of a letter in ASL. You sign the answer. Sign Here writes it in English, signs that English back to you, and puts it on the letter only after you say yes. Your name goes on last.
